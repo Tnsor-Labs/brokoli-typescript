@@ -25,7 +25,7 @@ import type {
   TaskFunction,
   ValidateFunction,
 } from "./code";
-import type { Capability, Config, Edge, IRNode, PipelineIR } from "./ir";
+import type { Capability, CollectMode, Config, Edge, IRNode, PipelineIR } from "./ir";
 import { NODE_TYPE_CAPABILITIES, irDigest, renderIR } from "./ir";
 import { PaginationStrategy } from "./pagination";
 import type { Connection } from "./resources";
@@ -237,6 +237,7 @@ export type NodeMap = {
 };
 
 const ON_ITEM_FAILURE = ["fail", "continue", "skip"];
+const COLLECT_MODES: CollectMode[] = ["union", "none", "list"];
 
 function positiveInt(name: string, value: unknown): number | undefined {
   if (value === undefined) return undefined;
@@ -397,6 +398,16 @@ export class Pipeline {
    * pipeline's top-level `parameters`. */
   readonly parameters: Record<string, ParameterDeclaration> = {};
   private counters = new Map<string, number>();
+  /** Mapped groups (ADR-050 phase 2, IR 2.3). Nodes and edges are kept flat
+   * in `nodes`/`edges` so every existing path -- wiring, ownership checks,
+   * conditional-routing -- applies to inner nodes unchanged; membership is
+   * recorded here and the subgraph is nested back under its group node only
+   * at toJSON(). `groupStack` is the groups open during a `group(...)` call
+   * (innermost last), `nodeGroup` maps a node to its immediate enclosing
+   * group, and `groupCollect` holds each group node's collect mode. */
+  private groupStack: string[] = [];
+  private nodeGroup = new Map<string, string>();
+  private groupCollect = new Map<string, CollectMode>();
 
   constructor(
     readonly name: string,
@@ -481,12 +492,22 @@ export class Pipeline {
     let mapRefs: NodeRef[] = [];
     if (options.map !== undefined) {
       if (config.expansion !== undefined) throw new PipelineError("A node may have map or expansion, not both");
+      // Inside a group, only a nested group may map: core refuses a non-group
+      // inner node that carries a map block (ADR-050 phase 2). Refuse it here,
+      // naming the node, rather than let the server do it.
+      if (this.groupStack.length && type !== "group") {
+        throw new PipelineError(
+          `Node ${JSON.stringify(name)} is inside a group and has a map option, but only a nested group maps in this version. ` +
+            "Map the whole group instead, or move this node out of the group.",
+        );
+      }
       const { block, refs } = mapBlock(options.map);
       for (const ref of refs) this.assertOwn(ref);
       config = { ...config, map: block };
       mapRefs = refs;
     }
     const id = this.allocateId(name, options.nodeKey);
+    if (this.groupStack.length) this.nodeGroup.set(id, this.groupStack[this.groupStack.length - 1]);
     this.nodes.push({
       id,
       type,
@@ -505,6 +526,18 @@ export class Pipeline {
   edge(from: NodeRef, to: NodeRef, condition?: boolean): void {
     this.assertOwn(from);
     this.assertOwn(to);
+    // An edge must stay within one scope: both endpoints in the same group,
+    // or both at the top level. A group node is the only boundary between a
+    // subgraph and the rest -- its inner nodes reach the outside only through
+    // it (ADR-050 phase 2). This catches wiring a node inside a group to one
+    // outside it, which would otherwise produce an edge that belongs to
+    // neither graph.
+    if (this.nodeGroup.get(from.nodeId) !== this.nodeGroup.get(to.nodeId)) {
+      throw new PipelineError(
+        `Edge ${from.nodeId} -> ${to.nodeId} crosses a group boundary. A node inside a group connects to the ` +
+          "outside only through the group itself; wire the group's input (its map over) and consume the group's output downstream.",
+      );
+    }
     const existing = this.edges.find((e) => e.from === from.nodeId && e.to === to.nodeId);
     if (existing) {
       if (existing.condition !== condition) throw new PipelineError("Edge cannot belong to multiple branches");
@@ -533,6 +566,129 @@ export class Pipeline {
       );
     }
     this.edge(from, to, condition);
+  }
+
+  // ── Mapped groups (ADR-050 phase 2, IR 2.3) ───────────────────────
+
+  /** Build a named subgraph that runs once per item of an upstream
+   * collection. The `build` callback receives this pipeline; every node it
+   * creates belongs to the group, which runs that subgraph once per item of
+   * the collection its `map` ranges over, the per-item outputs combined by
+   * `collect`. Returns the group node, consumed downstream like any node:
+   *
+   * ```ts
+   * const tables = p.sourceDb("List tables", { query: "...", connId: "warehouse" });
+   * const perTable = p.group("Per table", { map: { over: tables, key: "table_name" }, collect: "union" }, (g) => {
+   *   const read = g.code("Read one table", undefined, { script: "..." });
+   *   g.transform("Shape", read, { rules: [] });
+   * });
+   * p.sinkDb("Write all", { table: "all_tables", connId: "warehouse" }, perTable);
+   * ```
+   *
+   * The subgraph must have exactly one entry node (its per-item input) and
+   * one terminal (its output); a malformed group -- no inner nodes, two
+   * entries or terminals, an inner non-group that maps, or an edge across
+   * the boundary -- is refused with a message naming the fault. Groups nest,
+   * and `conditionNode()` inside a group routes each item on its own. Deploy
+   * requires the `mapped-groups` execution feature. */
+  group(
+    name: string,
+    options: { map: NodeMap; collect?: CollectMode; nodeKey?: string },
+    build: (group: this) => void,
+  ): NodeRef {
+    if (!options || options.map === undefined) {
+      throw new PipelineError("group requires a map option: a group that does not map is not supported in this version");
+    }
+    const collect = options.collect ?? "union";
+    if (!COLLECT_MODES.includes(collect)) {
+      throw new PipelineError(`group collect must be one of ${COLLECT_MODES.join(", ")}, got ${JSON.stringify(collect)}`);
+    }
+    // Validate the map and its over refs before opening, so a bad spec leaves
+    // nothing behind.
+    const { block, refs: overRefs } = mapBlock(options.map);
+    for (const ref of overRefs) this.assertOwn(ref);
+
+    const snapshot = this.snapshotGraph();
+    // Register the group node (tagged with its parent group, if any, because
+    // the new group's id is pushed only after this returns). The map block is
+    // put straight in config; the over edges are wired after the subgraph is
+    // known good.
+    const groupRef = this.register("group", name, { map: block }, [], { nodeKey: options.nodeKey });
+    this.groupCollect.set(groupRef.nodeId, collect);
+    this.groupStack.push(groupRef.nodeId);
+    try {
+      build(this);
+    } catch (err) {
+      this.restoreGraph(snapshot);
+      throw err;
+    } finally {
+      if (this.groupStack[this.groupStack.length - 1] === groupRef.nodeId) this.groupStack.pop();
+    }
+    this.finalizeGroup(groupRef, overRefs);
+    return groupRef;
+  }
+
+  private finalizeGroup(groupRef: NodeRef, overRefs: NodeRef[]): void {
+    const gid = groupRef.nodeId;
+    const name = this.nodes.find((n) => n.id === gid)?.name ?? gid;
+    const members = this.nodes.filter((n) => this.nodeGroup.get(n.id) === gid).map((n) => n.id);
+    if (!members.length) {
+      throw new PipelineError(`Group ${JSON.stringify(name)} has no inner nodes; a group needs at least one. Build its body in the callback.`);
+    }
+    const incoming = new Map<string, number>(members.map((id) => [id, 0]));
+    const outgoing = new Map<string, number>(members.map((id) => [id, 0]));
+    for (const e of this.edges) {
+      if (this.nodeGroup.get(e.from) === gid && this.nodeGroup.get(e.to) === gid) {
+        outgoing.set(e.from, (outgoing.get(e.from) || 0) + 1);
+        incoming.set(e.to, (incoming.get(e.to) || 0) + 1);
+      }
+    }
+    const entries = members.filter((id) => incoming.get(id) === 0);
+    const terminals = members.filter((id) => outgoing.get(id) === 0);
+    const nameOf = (id: string) => JSON.stringify(this.nodes.find((n) => n.id === id)?.name ?? id);
+    if (entries.length !== 1) {
+      throw new PipelineError(
+        `Group ${JSON.stringify(name)} must have exactly one entry node -- one inner node with no input from inside the group, ` +
+          `which receives each item -- got ${entries.length} (${entries.map(nameOf).join(", ") || "none"}). ` +
+          "Wire the group's inner nodes into a single chain so one is the entry.",
+      );
+    }
+    if (terminals.length !== 1) {
+      throw new PipelineError(
+        `Group ${JSON.stringify(name)} must have exactly one terminal node -- the inner node whose output becomes the group's output -- ` +
+          `got ${terminals.length} (${terminals.map(nameOf).join(", ") || "none"}). Converge the group's inner nodes to a single output.`,
+      );
+    }
+    for (const ref of overRefs) this.edge(ref, groupRef);
+  }
+
+  /** A shallow snapshot of the graph state a `group(...)` body may touch, so
+   * an exception inside it leaves the pipeline unchanged. register() and
+   * edge() only ever append, so truncating by length restores them. */
+  private snapshotGraph() {
+    return {
+      nodesLen: this.nodes.length,
+      edgesLen: this.edges.length,
+      counters: new Map(this.counters),
+      nodeGroup: new Map(this.nodeGroup),
+      groupCollect: new Map(this.groupCollect),
+      groupStackLen: this.groupStack.length,
+      parameters: { ...this.parameters },
+    };
+  }
+
+  private restoreGraph(s: ReturnType<Pipeline["snapshotGraph"]>): void {
+    this.nodes.length = s.nodesLen;
+    this.edges.length = s.edgesLen;
+    this.counters.clear();
+    for (const [k, v] of s.counters) this.counters.set(k, v);
+    this.nodeGroup.clear();
+    for (const [k, v] of s.nodeGroup) this.nodeGroup.set(k, v);
+    this.groupCollect.clear();
+    for (const [k, v] of s.groupCollect) this.groupCollect.set(k, v);
+    this.groupStack.length = s.groupStackLen;
+    for (const k of Object.keys(this.parameters)) delete this.parameters[k];
+    Object.assign(this.parameters, s.parameters);
   }
 
   // ── Node factories ────────────────────────────────────────────────
@@ -992,15 +1148,41 @@ export class Pipeline {
    * set, and catchup only ever as `true`. */
   toJSON(): PipelineIR {
     const usesTaskInterfaces = Object.keys(this.parameters).length > 0 || this.nodes.some((n) => n.interface !== undefined);
+    const hasGroup = this.nodes.some((n) => n.type === "group");
+
+    // Group members (ADR-050 phase 2) are kept flat; nest them back under
+    // their group node here, so only top-level nodes appear at the top and
+    // each group carries its own nodes/edges/collect.
+    const membersByGroup = new Map<string, IRNode[]>();
+    for (const node of this.nodes) {
+      const gid = this.nodeGroup.get(node.id);
+      if (gid !== undefined) {
+        const list = membersByGroup.get(gid) ?? [];
+        list.push(node);
+        membersByGroup.set(gid, list);
+      }
+    }
+    const serializeNode = (node: IRNode): IRNode => {
+      const copy = structuredClone(node);
+      if (node.type === "group") {
+        copy.collect = this.groupCollect.get(node.id) ?? "union";
+        copy.nodes = (membersByGroup.get(node.id) ?? []).map(serializeNode);
+        copy.edges = this.edges
+          .filter((e) => this.nodeGroup.get(e.from) === node.id && this.nodeGroup.get(e.to) === node.id)
+          .map((e) => structuredClone(e));
+      }
+      return copy;
+    };
+
     const ir: PipelineIR = {
       pipeline_id: this.pipelineId,
       name: this.name,
       description: this.description,
       schedule: this.schedule,
       enabled: true,
-      ir_version: usesTaskInterfaces ? "2.2" : this.edges.some((e) => e.condition !== undefined) ? "2.1" : "2.0",
-      nodes: structuredClone(this.nodes),
-      edges: structuredClone(this.edges),
+      ir_version: hasGroup ? "2.3" : usesTaskInterfaces ? "2.2" : this.edges.some((e) => e.condition !== undefined) ? "2.1" : "2.0",
+      nodes: this.nodes.filter((n) => !this.nodeGroup.has(n.id)).map(serializeNode),
+      edges: this.edges.filter((e) => !this.nodeGroup.has(e.from) && !this.nodeGroup.has(e.to)).map((e) => structuredClone(e)),
       tags: [...this.tags],
       depends_on: [...this.dependsOn],
     };

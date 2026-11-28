@@ -46,7 +46,20 @@ export type IRNode = {
    * input/output schemas. Absent unless declared -- an untyped task
    * carries no interface key at all, matching the Python SDK. */
   interface?: TaskInterface;
+  /** ADR-050 phase 2 (IR 2.3): a `group` node's inner subgraph. Present
+   * only on a group node; the group runs this subgraph once per mapped
+   * item. The map block stays in `config.map` like every other mapped
+   * node. */
+  nodes?: IRNode[];
+  edges?: Edge[];
+  /** How a mapped group's per-item outputs become its single output:
+   * "union" (one dataset), "none" (discard) or "list" (one row per item).
+   * Present only on a group node. */
+  collect?: CollectMode;
 };
+
+/** How a mapped group combines its per-item outputs (ADR-050 phase 2). */
+export type CollectMode = "union" | "none" | "list";
 
 export type PipelineIR = {
   pipeline_id: string;
@@ -54,7 +67,7 @@ export type PipelineIR = {
   description: string;
   schedule: string;
   enabled: boolean;
-  ir_version: "2.0" | "2.1" | "2.2";
+  ir_version: "2.0" | "2.1" | "2.2" | "2.3";
   nodes: IRNode[];
   edges: Edge[];
   tags: string[];
@@ -93,6 +106,10 @@ export const NODE_TYPE_CAPABILITIES: Record<string, Capability[]> = {
   wait: ["compute", "dataset-output"],
   bash: ["compute"],
   contract_gate: ["compute"],
+  // ADR-050 phase 2: a mapped group computes a dataset (its per-item
+  // outputs combined by collect), so it carries the same role as any other
+  // compute+output node, whatever the collect mode.
+  group: ["compute", "dataset-output"],
 };
 
 /** Fields the server assigns; normalization drops them (spec step 1). */
@@ -184,7 +201,12 @@ export function normalizeIR(input: PipelineIR): PipelineIR {
   }
   if ("webhook_token" in ir) ir.webhook_token = "";
 
-  ir.nodes = ir.nodes.map((node) => {
+  // Normalize a node, recursing into a group's inner subgraph (ADR-050
+  // phase 2) so inner nodes are stripped of layout, capability-filled and
+  // id-sorted exactly as top-level nodes are -- otherwise a group's inner
+  // layout would leak into the "semantic" form and two SDKs could render
+  // the same group pipeline differently.
+  const normalizeNode = (node: IRNode): IRNode => {
     const copy: IRNode = { ...node };
     delete copy.position;
     const capabilities =
@@ -192,8 +214,12 @@ export function normalizeIR(input: PipelineIR): PipelineIR {
         ? copy.capabilities
         : NODE_TYPE_CAPABILITIES[copy.type] || ["compute" as Capability];
     copy.capabilities = [...capabilities].sort(codePointCompare);
+    if (copy.nodes) {
+      copy.nodes = copy.nodes.map(normalizeNode).sort((a, b) => codePointCompare(a.id, b.id));
+    }
     return copy;
-  });
+  };
+  ir.nodes = ir.nodes.map(normalizeNode);
   ir.nodes.sort((a, b) => codePointCompare(a.id, b.id));
   ir.tags.sort(codePointCompare);
   ir.depends_on.sort(codePointCompare);
@@ -262,6 +288,10 @@ export const RUNTIME_EXISTENCE_FEATURES: readonly string[] = [
   // ADR-050: a server too old to list features predates mapping, and
   // would ignore a map block and run the node once over its whole input.
   "node-map",
+  // ADR-050 phase 2: likewise predates the group executor -- it would not
+  // run a group's subgraph at all, so a group pipeline must fail closed
+  // rather than pass preflight against it.
+  "mapped-groups",
 ];
 
 /** The execution features a compiled pipeline depends on — must match
@@ -269,53 +299,75 @@ export const RUNTIME_EXISTENCE_FEATURES: readonly string[] = [
  * servers for the same reasons. */
 export function requiredExecutionFeatures(ir: PipelineIR): string[] {
   const features = new Set<string>();
-  if (ir.edges.some((edge) => edge.condition !== undefined)) features.add("conditional-routing");
-  // ADR-032 named ports. No released server advertises task-ports-v1
-  // yet, so this gate refuses every port-carrying deploy --
-  // deliberately. The alternative is worse: a server that doesn't
-  // understand from_port/to_port drops them and silently routes the edge
-  // as if it were unported, which is a wrong pipeline rather than a
-  // refused one.
-  if (ir.edges.some((edge) => edge.from_port || edge.to_port)) features.add("task-ports-v1");
-  for (const node of ir.nodes) {
-    // ADR-033: a "task" node is a whole separate execution path
-    // (task-bundle/v2 payload dispatched over the
-    // brokoli.task-runtime/v1 protocol), not a variant of "code". A
-    // server that predates it doesn't merely lack a feature -- its
-    // validator hard-refuses any pipeline containing one, so without
-    // this gate the deploy fails server-side with a structural error
-    // that says nothing about which capability was missing. task_bundle
-    // is mandatory on a task node (optional on a code node), so both
-    // features always travel together.
-    if (node.type === "task") {
-      features.add("task-runtime-v1");
-      features.add("task-bundle-v2");
+
+  // Scan a set of nodes/edges, recursing into a group's inner subgraph
+  // (ADR-050 phase 2) so an inner task, conditional edge or nested group is
+  // gated exactly like a top-level one.
+  const scan = (nodes: IRNode[] | undefined, edges: Edge[] | undefined): void => {
+    for (const edge of edges || []) {
+      if (edge.condition !== undefined) features.add("conditional-routing");
+      // ADR-032 named ports. No released server advertises task-ports-v1
+      // yet, so this gate refuses every port-carrying deploy --
+      // deliberately. The alternative is worse: a server that doesn't
+      // understand from_port/to_port drops them and silently routes the
+      // edge as if it were unported, which is a wrong pipeline rather than
+      // a refused one.
+      if (edge.from_port || edge.to_port) features.add("task-ports-v1");
     }
-    // ADR-032 rollout step 3: a node's "interface" field is additive IR,
-    // but a server that doesn't advertise task-interface-v1 may not
-    // even accept IR 2.2 -- refuse at deploy preflight rather than let
-    // a strict decoder 400 it.
-    if (node.interface !== undefined) features.add("task-interface-v1");
-    if (node.config.expansion) features.add("dynamic-expansion");
-    // ADR-050: a server without node-map ignores the block and runs the
-    // node once over its whole input -- a green run and a wrong answer.
-    if (node.config.map !== undefined) features.add("node-map");
-    if (node.type === "union") features.add("union");
-    if (node.type === "dataset_map") features.add("dataset-map");
-    if (node.type === "dataset_filter") features.add("dataset-filter");
-    if (node.type === "source_api" && node.config.execution && node.config.pagination) features.add("pagination-checkpoints");
-    // A deferrable wait parks the run in the scheduler rather than
-    // occupying a worker. A server without the watcher has no handler
-    // for the node type at all -- it reaches `built-in node type "wait"
-    // has no runtime handler` mid-run, after a deploy that looked
-    // clean. wait() has always documented "server v0.10.79+"; this is
-    // what enforces it.
-    if (node.type === "wait") features.add("deferrable-waits");
-    if (node.type === "code" && node.config.language === "typescript") features.add("code-typescript");
-    if (node.type === "code" && typeof node.config.script === "string" && /\b(?:emit|begin_emit)\s*\(/.test(node.config.script)) {
-      features.add("code-streaming-emit");
+    for (const node of nodes || []) {
+      // ADR-033: a "task" node is a whole separate execution path
+      // (task-bundle/v2 payload dispatched over the
+      // brokoli.task-runtime/v1 protocol), not a variant of "code". A
+      // server that predates it doesn't merely lack a feature -- its
+      // validator hard-refuses any pipeline containing one, so without
+      // this gate the deploy fails server-side with a structural error
+      // that says nothing about which capability was missing. task_bundle
+      // is mandatory on a task node (optional on a code node), so both
+      // features always travel together.
+      if (node.type === "task") {
+        features.add("task-runtime-v1");
+        features.add("task-bundle-v2");
+      }
+      // ADR-032 rollout step 3: a node's "interface" field is additive IR,
+      // but a server that doesn't advertise task-interface-v1 may not
+      // even accept IR 2.2 -- refuse at deploy preflight rather than let
+      // a strict decoder 400 it.
+      if (node.interface !== undefined) features.add("task-interface-v1");
+      if (node.config.expansion) features.add("dynamic-expansion");
+      if (node.type === "group") {
+        // ADR-050 phase 2: a group's own map block is run by the group
+        // executor, advertised as "mapped-groups" -- not the single-node
+        // "node-map" feature -- so a group requires mapped-groups even
+        // though its config carries "map". Accepting ir_version 2.3 does
+        // not imply the executor runs, so this is a deploy refusal against
+        // a server that lacks it. Its subgraph can need features of its
+        // own, so scan it too.
+        features.add("mapped-groups");
+        scan(node.nodes, node.edges);
+      } else if (node.config.map !== undefined) {
+        // ADR-050: a server without node-map ignores the block and runs the
+        // node once over its whole input -- a green run and a wrong answer.
+        features.add("node-map");
+      }
+      if (node.type === "union") features.add("union");
+      if (node.type === "dataset_map") features.add("dataset-map");
+      if (node.type === "dataset_filter") features.add("dataset-filter");
+      if (node.type === "source_api" && node.config.execution && node.config.pagination) features.add("pagination-checkpoints");
+      // A deferrable wait parks the run in the scheduler rather than
+      // occupying a worker. A server without the watcher has no handler
+      // for the node type at all -- it reaches `built-in node type "wait"
+      // has no runtime handler` mid-run, after a deploy that looked
+      // clean. wait() has always documented "server v0.10.79+"; this is
+      // what enforces it.
+      if (node.type === "wait") features.add("deferrable-waits");
+      if (node.type === "code" && node.config.language === "typescript") features.add("code-typescript");
+      if (node.type === "code" && typeof node.config.script === "string" && /\b(?:emit|begin_emit)\s*\(/.test(node.config.script)) {
+        features.add("code-streaming-emit");
+      }
     }
-  }
+  };
+
+  scan(ir.nodes, ir.edges);
   if (ir.catchup) features.add("data_intervals");
   // ADR-032 rollout step 3: a pipeline-level "parameters" declaration
   // needs the same gate as a node's own "interface" field above.

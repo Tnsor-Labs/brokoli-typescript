@@ -177,6 +177,57 @@ server lists `node-map` in `/api/capabilities`, and a `map` on a type
 outside its `map_node_types`: a server from before mapping would ignore
 the block and run the node once over everything.
 
+### Mapping a whole subgraph (`group`, ADR-050 phase 2)
+
+Where `map` runs one node per item, `pipeline.group(name, { map, collect }, build)`
+runs a whole **subgraph** per item. The `build` callback receives the
+pipeline; every node it creates belongs to the group, which runs that
+subgraph once per item of the collection its `map` ranges over. `collect`
+says how the per-item outputs become the group's one output. The call
+returns the group node, consumed downstream like any node:
+
+```ts
+const tables = pipeline.sourceDb("List tables", {
+  query: "SELECT table_name FROM information_schema.tables",
+  connId: "warehouse",
+});
+
+const perTable = pipeline.group(
+  "Per table",
+  { map: { over: tables, key: "table_name", onItemFailure: "continue" }, collect: "union" },
+  (g) => {
+    const read = g.code("Read one table", undefined, { script: "output_data = { columns: ['table_name'], rows }" });
+    g.transform("Shape", read, { rules: [] });
+  },
+);
+
+pipeline.sinkDb("Write all", perTable, { table: "all_tables", connId: "warehouse" });
+```
+
+The `map` option is the same block as a single mapped node (see the table
+above). `collect` is one of:
+
+| `collect` | Meaning |
+|---|---|
+| `"union"` (default) | Concatenate every item's output into one dataset. |
+| `"none"` | Discard the outputs — for a group run for its sinks' side effects. |
+| `"list"` | One row per item, so a later group can map over the result again. |
+
+The subgraph must have exactly **one entry** node (the inner node with no
+input from inside the group; it receives each item) and **one terminal**
+(its output). Groups **nest** — call `g.group(...)` inside the callback —
+and a `conditionNode(...)` inside a group routes each item on its own, with
+the usual `when`/`otherwise` branches reconverging to the single terminal.
+
+A malformed group — no inner nodes, two entries or terminals, an inner
+non-group that itself maps, or an edge wired across the group boundary — is
+refused as you build it, with a message naming the fault. Deploy refuses a
+pipeline with a group unless the server lists `mapped-groups` in
+`/api/capabilities`: a server without the group executor would ignore the
+subgraph. The IR this compiles to (`ir_version` `2.3`, a `group` node with
+`nodes`/`edges`/`collect`) is byte-identical to the Python SDK's
+`group(...)`.
+
 ### Waits, contracts, shell commands and migrations
 
 `wait` parks a run until a condition holds without holding a concurrency
