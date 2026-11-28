@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 
-// The core release the vendored schemas were copied from (v0.18.12). The
-// check fails if a vendored file differs from that commit.
-const CORE_COMMIT = "1d9964b47b31259a3c0cc3e27f59b830c8045136";
-const FILES = ["pipeline-ir-2.2.json", "task-interface-v1.json"];
+// The core commit the vendored schemas were copied from. The check fails
+// if a vendored file differs from that commit. Moved to afc8c52 to pick up
+// pipeline-ir-2.3.json (ADR-050 phase 2, groups); the 2.2 and
+// task-interface schemas are byte-identical to the previous pin.
+const CORE_COMMIT = "afc8c52c5223f794a50d4de30dd94e95873d5f61";
+const FILES = ["pipeline-ir-2.2.json", "pipeline-ir-2.3.json", "task-interface-v1.json"];
 
 const raw = (ref: string, file: string) =>
   `https://raw.githubusercontent.com/Tnsor-Labs/brokoli/${ref}/docs/schema/${file}`;
