@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Read the contributing guide
-    url: https://github.com/Tnsor-Labs/brokoli-typescript/blob/main/CONTRIBUTING.md
-    about: How to set up, build, test, and propose changes.
+  - name: Read the project README
+    url: https://github.com/Tnsor-Labs/brokoli-typescript/blob/main/README.md
+    about: How to install and use the SDK, and how to contribute.
   - name: Report a security vulnerability
     url: https://github.com/Tnsor-Labs/brokoli-typescript/security/advisories/new
     about: Please report vulnerabilities privately here, not as a public issue.
