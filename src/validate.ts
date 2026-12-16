@@ -14,9 +14,24 @@ const goDuration = /^-?([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h)(([0-
 const waitRequires: Record<string, string> = { file_exists: "path", http: "url", pipeline: "pipeline_id" };
 const partitionColumn = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const contractIrKeys = ["ir_version", "contract", "input", "rules"];
+const sinkRowsPlaceholder = "{{rows}}";
 
 function isPositiveNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Whether a sink_api body_template names the rows placeholder anywhere,
+ * recursing through object values and array elements. Object keys do not
+ * count, and a scalar counts only when it is exactly "{{rows}}". Mirrors
+ * core's templateReferencesRows (engine/node_handlers.go) so the SDK refuses
+ * the same templates the server does. */
+function referencesRows(template: unknown): boolean {
+  if (typeof template === "string") return template === sinkRowsPlaceholder;
+  if (Array.isArray(template)) return template.some(referencesRows);
+  if (template !== null && typeof template === "object") {
+    return Object.values(template as Record<string, unknown>).some(referencesRows);
+  }
+  return false;
 }
 
 /** Why a migrate partition spec is one the server refuses, or "" if it is
@@ -256,6 +271,16 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
               }
             }
           }
+        }
+        break;
+      }
+      case "sink_api": {
+        // A body_template that never names the {{rows}} placeholder would drop
+        // every row of each batch, so the server refuses it (core
+        // engine/validate.go, via templateReferencesRows). An absent or null
+        // body is valid: the rows array then becomes the whole request body.
+        if (c.body_template !== undefined && c.body_template !== null && !referencesRows(c.body_template)) {
+          error(node.name, "body_template", `body_template does not reference ${sinkRowsPlaceholder}, so every row would be dropped; put ${sinkRowsPlaceholder} where the batch rows should go`);
         }
         break;
       }
