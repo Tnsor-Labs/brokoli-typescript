@@ -16,6 +16,14 @@ const partitionColumn = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const contractIrKeys = ["ir_version", "contract", "input", "rules"];
 const sinkRowsPlaceholder = "{{rows}}";
 
+// Node types the server refuses an outgoing edge from (core
+// engine/validate.go, validateEdgeSemantics): a sink writes the data out and
+// a notify/migrate node is terminal, so none produces anything a downstream
+// node could consume. A type set, matching the server's own switch; a
+// decorator sink (type "code") is deliberately not included, as the server
+// leaves it out too.
+const noOutgoingEdgeTypes = new Set(["sink_file", "sink_db", "sink_api", "notify", "migrate"]);
+
 function isPositiveNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
@@ -32,6 +40,29 @@ function referencesRows(template: unknown): boolean {
     return Object.values(template as Record<string, unknown>).some(referencesRows);
   }
   return false;
+}
+
+/** Upstream node ids feeding a node's `map` block: the one incoming edge a
+ * source-capable node is allowed, since a mapped node runs once per item of
+ * that collection. Mirrors core's mapOverEdge/parseMapConfig
+ * (engine/expansion.go, engine/map_source.go): `map.over` is either a single
+ * upstream node id or a record of parameter name to upstream node id. The
+ * legacy `expansion` block carries no such exemption server-side, so it is
+ * not consulted here. */
+function mapOverSources(config: unknown): Set<string> {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return new Set();
+  const block = (config as Record<string, unknown>).map;
+  if (!block || typeof block !== "object" || Array.isArray(block)) return new Set();
+  const over = (block as Record<string, unknown>).over;
+  if (typeof over === "string") return over ? new Set([over]) : new Set<string>();
+  if (over && typeof over === "object" && !Array.isArray(over)) {
+    return new Set(
+      Object.values(over as Record<string, unknown>).filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      ),
+    );
+  }
+  return new Set<string>();
 }
 
 /** Why a migrate partition spec is one the server refuses, or "" if it is
@@ -116,11 +147,27 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
   if (!data.nodes.length) error("", "nodes", "Pipeline must have at least one node");
 
   const ids = new Set(data.nodes.map((n) => n.id));
+  const nodeById = new Map(data.nodes.map((n) => [n.id, n]));
   const indegree = new Map<string, number>(data.nodes.map((n) => [n.id, 0]));
   for (const edge of data.edges) {
     if (!ids.has(edge.from)) error("", "edge", `Edge references unknown source node: ${edge.from}`);
     if (!ids.has(edge.to)) error("", "edge", `Edge references unknown target node: ${edge.to}`);
     if (ids.has(edge.to)) indegree.set(edge.to, (indegree.get(edge.to) || 0) + 1);
+
+    // Edge direction, mirroring validateEdgeSemantics (engine/validate.go): a
+    // sink/notify/migrate node produces nothing, so it cannot have an outgoing
+    // edge; a source-capable node produces data from scratch, so it cannot
+    // receive an incoming edge -- except the single map-over edge that feeds a
+    // mapped node its items. Source-capability is read from the node's declared
+    // capabilities, which is exactly what the server evaluates.
+    const from = nodeById.get(edge.from);
+    if (from && noOutgoingEdgeTypes.has(from.type)) {
+      error(from.name, "edges", `Invalid connection: node ${JSON.stringify(from.name)} (type ${from.type}) cannot have outgoing edges`);
+    }
+    const to = nodeById.get(edge.to);
+    if (to && to.capabilities.includes("source") && !mapOverSources(to.config).has(edge.from)) {
+      error(to.name, "edges", `Invalid connection: node ${JSON.stringify(to.name)} (type ${to.type}) cannot receive incoming edges`);
+    }
   }
 
   for (const node of data.nodes) {
