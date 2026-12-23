@@ -4,6 +4,7 @@ import Ajv2020 from "ajv/dist/2020";
 import pipelineSchema from "../schema/pipeline-ir-2.2.json";
 import taskInterfaceSchema from "../schema/task-interface-v1.json";
 import { MAPPABLE_SINKS, mappedSinkProblems, sourceFileProblems } from "./nodeRules";
+import type { IRNode } from "./ir";
 import type { Pipeline } from "./pipeline";
 
 const platformReference = /\$\{(interval|env|param|secret|var|run)\.[^}]*\}/;
@@ -64,6 +65,11 @@ function mapOverSources(config: unknown): Set<string> {
     );
   }
   return new Set<string>();
+}
+
+/** Whether `nodes`, or a group among them, holds a node of `type`. */
+function containsType(nodes: IRNode[] | undefined, type: string): boolean {
+  return (nodes || []).some((n) => n.type === type || containsType(n.nodes, type));
 }
 
 /** Why a migrate partition spec is one the server refuses, or "" if it is
@@ -248,6 +254,22 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         }
         break;
       }
+      case "apply_pipelines":
+        // Mirrors the server's parseApplyPipelinesConfig (engine/apply_pipelines.go).
+        if (indegree.get(node.id) !== 1) error(node.name, "inputs", `apply_pipelines requires exactly 1 input, got ${indegree.get(node.id)}`);
+        if (c.apply !== undefined && c.apply !== "review" && c.apply !== "auto") {
+          error(node.name, "apply", `apply is ${JSON.stringify(c.apply)}; use "review" or "auto"`);
+        }
+        for (const [key, limit] of [["max_pipelines", 1000], ["max_nodes", 500]] as const) {
+          const value = c[key];
+          if (value !== undefined && !(Number.isInteger(value) && Number(value) >= 1 && Number(value) <= limit)) {
+            error(node.name, key, `${key} is ${JSON.stringify(value)}; use a whole number from 1 to ${limit}`);
+          }
+        }
+        if (c.allow_empty !== undefined && typeof c.allow_empty !== "boolean") {
+          error(node.name, "allow_empty", "allowEmpty must be true or false");
+        }
+        break;
       case "contract_gate": {
         const contract = c.contract;
         if (contract === undefined) {
@@ -337,6 +359,14 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         break;
       }
     }
+  }
+
+  const appliers = data.nodes.filter((n) => n.type === "apply_pipelines");
+  if (appliers.length > 1) {
+    error(appliers[1].name, "type", "a pipeline can have one apply_pipelines node; each would retire what the other made");
+  }
+  if (data.nodes.some((n) => containsType(n.nodes, "apply_pipelines"))) {
+    error("", "type", "an apply_pipelines node cannot be inside a group");
   }
 
   if (!data.nodes.some((n) => n.capabilities.includes("source"))) {

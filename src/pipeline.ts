@@ -75,6 +75,17 @@ export type MigratePartition = {
   maxParallel?: number;
 };
 
+export type ApplyPipelinesOptions = {
+  apply?: "review" | "auto";
+  /** The run fails when more are returned. The server's default is 100, and its limit 1000. */
+  maxPipelines?: number;
+  /** The most nodes in each pipeline, up to 500. */
+  maxNodes?: number;
+  /** Accept an input without rows, which retires every pipeline this one made. Otherwise the run fails. */
+  allowEmpty?: boolean;
+  nodeKey?: string;
+};
+
 export type WaitCondition = "file_exists" | "http" | "interval_elapsed" | "pipeline";
 
 /** A wait duration: a Go duration string such as "90s" or "2h30m", or a
@@ -1051,6 +1062,28 @@ export class Pipeline {
       poll_interval: goDuration(options.pollInterval),
       timeout: goDuration(options.timeout),
     }), options.input ? [options.input] : [], { nodeKey: options.nodeKey, kind: "dataset" });
+  }
+
+  /**
+   * Create, update and retire pipelines to match the definitions in `input`,
+   * which makes this pipeline a generator. `input` has one row for each
+   * pipeline: a `key` that names it from one run to the next, and its
+   * definition in `pipeline`, in the form `Pipeline.toJSON()` returns. A
+   * pipeline whose key is no longer returned is paused and kept.
+   *
+   * With `apply: "review"`, the default, new pipelines start paused and later
+   * changes wait as change requests; `"auto"` applies them. A run acts with
+   * the permissions of whoever last saved the generator.
+   *
+   * The result has a row for each pipeline, saying what was done.
+   */
+  applyPipelines(name: string, input: NodeRef, options: ApplyPipelinesOptions = {}): DatasetRef {
+    return this.register("apply_pipelines", name, buildConfig({
+      apply: options.apply ?? "review",
+      max_pipelines: options.maxPipelines,
+      max_nodes: options.maxNodes,
+      allow_empty: options.allowEmpty,
+    }), [input], { nodeKey: options.nodeKey, kind: "dataset" });
   }
 
   code(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { language?: "python" | "typescript"; script?: string; helpers?: Helpers; pythonPath?: string; nodePath?: string; maxMemoryMb?: number; maxCpuSeconds?: number; outputSchema?: DatasetSchema; nodeKey?: string; map?: NodeMap } = {}): NodeRef {

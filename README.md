@@ -260,6 +260,41 @@ subgraph. The IR this compiles to (`ir_version` `2.3`, a `group` node with
 `nodes`/`edges`/`collect`) is byte-identical to the Python SDK's
 `group(...)`.
 
+### Pipelines that make pipelines
+
+`applyPipelines` creates, updates and retires pipelines to match the rows it is
+given: one pipeline per customer, table or site. Each row has a `key` that names
+the pipeline from one run to the next, and its definition in `pipeline`:
+
+```ts
+const generator = new Pipeline("Shop loads", { schedule: "0 5 * * *" });
+const shops = generator.sourceDb("Shops", { query: "SELECT id, name, api_url FROM shops", connId: "crm" });
+const definitions = generator.task("Define", shops, (rows) => ({
+  columns: ["key", "pipeline"],
+  rows: rows.map((shop) => ({
+    key: shop.id,
+    pipeline: {
+      name: `Load ${shop.name}`,
+      enabled: true,
+      schedule: "0 * * * *",
+      nodes: [
+        { id: "get", type: "source_api", name: "Orders", config: { url: `${shop.api_url}/orders` } },
+        { id: "put", type: "sink_db", name: "Save", config: { conn_id: "warehouse", table: `orders_${shop.id}` } },
+      ],
+      edges: [{ from: "get", to: "put" }],
+    },
+  })),
+}));
+generator.applyPipelines("Apply", definitions, { apply: "auto" });
+```
+
+With `apply: "review"`, the default, new pipelines start paused and later
+changes wait as change requests. A run acts with the permissions of whoever last
+saved the generator. The server's
+[generators guide](https://github.com/Tnsor-Labs/brokoli/blob/main/docs/generators.md)
+has the rules. Deploy refuses a server that does not list `pipeline-generators`
+in `/api/capabilities`.
+
 ### Waits, contracts, shell commands and migrations
 
 `wait` parks a run until a condition holds without holding a concurrency
