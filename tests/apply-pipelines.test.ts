@@ -16,8 +16,8 @@ describe("applyPipelines", () => {
   test("compiles its settings, and reviews unless told otherwise", () => {
     const configOf = (p: Pipeline) => p.toJSON().nodes.find((n) => n.type === "apply_pipelines")?.config;
     expect(configOf(generator())).toEqual({ apply: "review" });
-    expect(configOf(generator({ apply: "auto", maxPipelines: 200, maxNodes: 20, allowEmpty: true })))
-      .toEqual({ apply: "auto", max_pipelines: 200, max_nodes: 20, allow_empty: true });
+    expect(configOf(generator({ apply: "auto", maxPipelines: 200, maxNodes: 20, allowEmpty: true, runOnInputChange: true })))
+      .toEqual({ apply: "auto", max_pipelines: 200, max_nodes: 20, allow_empty: true, run_on_input_change: true });
     expect(messages(generator())).toBe("");
   });
 
@@ -31,7 +31,8 @@ describe("applyPipelines", () => {
     [{ maxPipelines: 1001 }, "from 1 to 1000"],
     [{ maxNodes: 1.5 }, "from 1 to 500"],
     [{ maxNodes: 501 }, "from 1 to 500"],
-    [{ allowEmpty: "no" }, "true or false"],
+    [{ allowEmpty: "no" }, "allow_empty must be true or false"],
+    [{ runOnInputChange: 1 }, "run_on_input_change must be true or false"],
   ])("refuses %j", (options, message) => {
     expect(messages(generator(options as ApplyPipelinesOptions))).toContain(message);
   });

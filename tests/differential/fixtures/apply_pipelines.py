@@ -11,6 +11,7 @@ with Pipeline("Shop loads", pipeline_id="shops") as pipeline:
         max_pipelines=200,
         max_nodes=20,
         allow_empty=False,
+        run_on_input_change=True,
     )
 
 

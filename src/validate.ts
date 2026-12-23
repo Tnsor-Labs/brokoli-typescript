@@ -266,8 +266,8 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
             error(node.name, key, `${key} is ${JSON.stringify(value)}; use a whole number from 1 to ${limit}`);
           }
         }
-        if (c.allow_empty !== undefined && typeof c.allow_empty !== "boolean") {
-          error(node.name, "allow_empty", "allowEmpty must be true or false");
+        for (const key of ["allow_empty", "run_on_input_change"]) {
+          if (c[key] !== undefined && typeof c[key] !== "boolean") error(node.name, key, `${key} must be true or false`);
         }
         break;
       case "contract_gate": {

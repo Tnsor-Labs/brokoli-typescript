@@ -83,6 +83,8 @@ export type ApplyPipelinesOptions = {
   maxNodes?: number;
   /** Accept an input without rows, which retires every pipeline this one made. Otherwise the run fails. */
   allowEmpty?: boolean;
+  /** Also run after another pipeline in the workspace writes a file or table that this one reads. */
+  runOnInputChange?: boolean;
   nodeKey?: string;
 };
 
@@ -1083,6 +1085,7 @@ export class Pipeline {
       max_pipelines: options.maxPipelines,
       max_nodes: options.maxNodes,
       allow_empty: options.allowEmpty,
+      run_on_input_change: options.runOnInputChange,
     }), [input], { nodeKey: options.nodeKey, kind: "dataset" });
   }
 
