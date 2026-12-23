@@ -7,6 +7,16 @@ advertising `code-typescript`. Everything the compiler emits is byte-identical t
 the Python SDK emits for the same pipeline — enforced by a differential
 oracle, not by convention.
 
+## Install
+
+The SDK runs on [Bun](https://bun.sh) and is installed from a tag of this
+repository. It is not on npm: the package called `brokoli` there is another
+project.
+
+```sh
+bun add github:Tnsor-Labs/brokoli-typescript#v0.1.0
+```
+
 ## Authoring
 
 ```ts
