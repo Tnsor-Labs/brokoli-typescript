@@ -53,6 +53,7 @@ export {
   ScalarRef,
 } from "./pipeline";
 export type {
+  ApplyPipelinesOptions,
   BashOptions,
   ContractInput,
   Duration,

@@ -110,6 +110,7 @@ export const NODE_TYPE_CAPABILITIES: Record<string, Capability[]> = {
   // outputs combined by collect), so it carries the same role as any other
   // compute+output node, whatever the collect mode.
   group: ["compute", "dataset-output"],
+  apply_pipelines: ["compute", "dataset-output"],
 };
 
 /** Fields the server assigns; normalization drops them (spec step 1). */
@@ -292,6 +293,9 @@ export const RUNTIME_EXISTENCE_FEATURES: readonly string[] = [
   // run a group's subgraph at all, so a group pipeline must fail closed
   // rather than pass preflight against it.
   "mapped-groups",
+  // ADR-050 phase 4: a server without it cannot save what a generator
+  // returns, so every run of one would fail.
+  "pipeline-generators",
 ];
 
 /** The execution features a compiled pipeline depends on — must match
@@ -349,6 +353,7 @@ export function requiredExecutionFeatures(ir: PipelineIR): string[] {
         // node once over its whole input -- a green run and a wrong answer.
         features.add("node-map");
       }
+      if (node.type === "apply_pipelines") features.add("pipeline-generators");
       if (node.type === "union") features.add("union");
       if (node.type === "dataset_map") features.add("dataset-map");
       if (node.type === "dataset_filter") features.add("dataset-filter");
