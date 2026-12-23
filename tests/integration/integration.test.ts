@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "../../src/client";
 import { Pipeline } from "../../src/pipeline";
+import { ACCEPTED, pipelineOf, REFUSED } from "../fileAndSinkCases";
 
 /**
  * Authenticated integration tests against a live Brokoli server.
@@ -160,6 +161,37 @@ live("live server integration", () => {
     expect(nodeRuns.length).toBe(3);
     for (const nodeRun of nodeRuns) expect(nodeRun.status).toBe("success");
   }, 90000);
+
+  test("the newest file is split by region and moved aside", async () => {
+    if (!(await client.capabilities()).pipelineUpsert) return; // older than 0.29.0
+    mkdirSync(join(dir, "inbound"));
+    writeFileSync(join(dir, "inbound", "a_1.csv"), "id,region\n0,old\n");
+    utimesSync(join(dir, "inbound", "a_1.csv"), 1, 1);
+    writeFileSync(join(dir, "inbound", "a_2.csv"), "id,region\n1,north\n2,south\n3,north\n");
+    const p = new Pipeline("TS itest regions", { pipelineId: pid("regions") });
+    const rows = p.sourceFile("Read", {
+      path: join(dir, "inbound", "a_*.csv"),
+      pick: "newest",
+      afterRead: { moveTo: join(dir, "done") },
+    });
+    p.sinkFile("Write", rows, { path: join(dir, "regions", "${item.region}.csv"), map: { over: rows, groupBy: "region" } });
+    await deploy(p);
+    await (await client.run(pid("regions"))).wait({ timeout: 60, raiseOnFailure: true });
+
+    expect(readFileSync(join(dir, "regions", "north.csv"), "utf8").trim().split(/\s+/)).toEqual(["id,region", "1,north", "3,north"]);
+    expect(readFileSync(join(dir, "regions", "south.csv"), "utf8").trim().split(/\s+/)).toEqual(["id,region", "2,south"]);
+    expect(readdirSync(join(dir, "inbound"))).toEqual(["a_1.csv"]);
+    expect(readdirSync(join(dir, "done"))).toEqual(["a_2.csv"]);
+  }, 90000);
+
+  test("the server refuses and takes what validation does", async () => {
+    if (!(await client.capabilities()).pipelineUpsert) return; // older than 0.29.0
+    for (const [name, build] of Object.entries(REFUSED)) {
+      const status = await client.deploy(pipelineOf(name, build, RUN_TAG)).then(() => 200, (error) => error.status);
+      expect([name, status]).toEqual([name, 400]);
+    }
+    for (const [name, build] of Object.entries(ACCEPTED)) await deploy(pipelineOf(name, build, RUN_TAG));
+  }, 30000);
 
   test("cancel: a running pipeline reaches a cancelled terminal state", async () => {
     const p = new Pipeline("TS itest cancel", { pipelineId: pid("cancel") });

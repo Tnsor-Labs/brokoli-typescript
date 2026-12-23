@@ -5,6 +5,7 @@
  */
 
 import { PipelineError } from "./errors";
+import { MAPPABLE_SINKS } from "./nodeRules";
 import {
   filterScript,
   helpersPreamble,
@@ -212,7 +213,7 @@ export type MapOptions = { columns?: string[]; nodeKey?: string; helpers?: Helpe
 
 /** ADR-050: run a node once per item of an upstream collection, instead
  * of once over its whole input. The `map` option of `code()`,
- * `sourceDb()`, `sourceApi()` and `task()`, compiled to the node's `map`
+ * `sourceDb()`, `sourceApi()`, `task()` and the sinks, compiled to the node's `map`
  * block. Not to be confused with `pipeline.map(fn)`, which applies a
  * function to each row inside one node: this runs the whole node once per
  * row, each row its own instance with its own status.
@@ -227,6 +228,10 @@ export type NodeMap = {
   /** The item column whose value identifies the item. Values must be
    * present and unique. Without it, items are identified by position. */
   key?: string;
+  /** For sinks only: the column, or columns, whose values split the input
+   * into items, each of which writes all of its rows. Without it every row
+   * is an item. Not with `key`: the values are the key. */
+  groupBy?: string | string[];
   /** The most items the node may fan out into; more fail the node. */
   maxItems?: number;
   /** How many items run at once. */
@@ -275,8 +280,19 @@ function mapBlock(spec: NodeMap): { block: Config; refs: NodeRef[] } {
   if (spec.onItemFailure !== undefined && !ON_ITEM_FAILURE.includes(spec.onItemFailure)) {
     throw new PipelineError(`map.onItemFailure must be one of ${ON_ITEM_FAILURE.join(", ")}, got ${JSON.stringify(spec.onItemFailure)}`);
   }
+  if (spec.groupBy !== undefined) {
+    const columns = typeof spec.groupBy === "string" ? [spec.groupBy] : spec.groupBy;
+    if (
+      !Array.isArray(columns) || !columns.length ||
+      columns.some((c) => typeof c !== "string" || !c.trim()) || new Set(columns).size !== columns.length
+    ) {
+      throw new PipelineError(`map.groupBy must be a column name or a list of them, each once, got ${JSON.stringify(spec.groupBy)}`);
+    }
+    if (spec.key !== undefined) throw new PipelineError("map takes key or groupBy, not both: the groupBy values are the key");
+  }
   const block: Config = { over };
   if (spec.key !== undefined) block.key = spec.key;
+  if (spec.groupBy !== undefined) block.group_by = spec.groupBy;
   const maxItems = positiveInt("maxItems", spec.maxItems);
   if (maxItems !== undefined) block.max_items = maxItems;
   const maxParallel = positiveInt("maxParallel", spec.maxParallel);
@@ -503,8 +519,22 @@ export class Pipeline {
       }
       const { block, refs } = mapBlock(options.map);
       for (const ref of refs) this.assertOwn(ref);
+      if (MAPPABLE_SINKS.has(type)) {
+        if (refs.length !== 1) throw new PipelineError(`A sink maps over one upstream node, got ${refs.length}`);
+        // The server writes only the rows of the node the map is over.
+        if (inputs.some((input) => input.nodeId !== refs[0].nodeId)) {
+          throw new PipelineError("A mapped sink writes the rows of map.over: give the same node as its input");
+        }
+      } else if (block.group_by !== undefined) {
+        throw new PipelineError("map.groupBy is for sinks; other nodes map over rows");
+      }
       config = { ...config, map: block };
       mapRefs = refs;
+    }
+    if (this.groupStack.length && config.after_read !== undefined) {
+      throw new PipelineError(
+        `Node ${JSON.stringify(name)} is inside a group and has afterRead: each item of the group would move the file. Read it outside the group.`,
+      );
     }
     const id = this.allocateId(name, options.nodeKey);
     if (this.groupStack.length) this.nodeGroup.set(id, this.groupStack[this.groupStack.length - 1]);
@@ -693,12 +723,23 @@ export class Pipeline {
 
   // ── Node factories ────────────────────────────────────────────────
 
-  sourceFile(name: string, options: RetryOptions & PoolOption & { path?: string; format?: string; schema?: DatasetSchema; connId?: string | Connection; nodeKey?: string } = {}): DatasetRef {
+  /** `pick: "newest"` makes the file name in `path` a pattern and reads the
+   * most recently modified match; the run fails when nothing matches.
+   * `afterRead: { moveTo: "archive/" }` moves the file that was read to that
+   * directory once every node of the run has succeeded, so the next run does
+   * not read it again. Deploy refuses a server older than 0.29.0, which would
+   * ignore both. */
+  sourceFile(name: string, options: RetryOptions & PoolOption & {
+    path?: string; format?: string; schema?: DatasetSchema; connId?: string | Connection; nodeKey?: string;
+    pick?: "newest"; afterRead?: { moveTo: string };
+  } = {}): DatasetRef {
     return this.register("source_file", name, buildConfig({
       path: options.path || "",
       format: options.format || "csv",
       schema: options.schema,
       conn_id: options.connId,
+      pick: options.pick,
+      after_read: options.afterRead && { move_to: options.afterRead.moveTo },
       ...retryConfig(options),
       pool: options.pool,
     }), [], { nodeKey: options.nodeKey, kind: "dataset" });
@@ -849,7 +890,9 @@ export class Pipeline {
     return this.register("quality_check", name, options.rules?.length ? { rules: structuredClone(options.rules) } : {}, input ? [input] : [], { nodeKey: options.nodeKey });
   }
 
-  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; nodeKey?: string } = {}): NodeRef {
+  /** With `map: { over: input, groupBy }` it writes one file per item, and
+   * `path` has to use the item's values: "reports/${item.region}.csv". */
+  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_file", name, buildConfig({
       path: options.path || "",
       format: options.format || "csv",
@@ -857,13 +900,14 @@ export class Pipeline {
       compress: options.compress,
       ...retryConfig(options),
       pool: options.pool,
-    }), input ? [input] : [], { nodeKey: options.nodeKey });
+    }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });
   }
 
   /** `createTable` creates the table from the input's columns when it
    * does not exist; `tableEngine` sets the engine of a table created on
-   * ClickHouse ("MergeTree" when unset). */
-  sinkDb(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { table?: string; mode?: string; connId?: string | Connection; uri?: string; keyColumns?: string[]; truncate?: boolean; createTable?: boolean; tableEngine?: string; nodeKey?: string } = {}): NodeRef {
+   * ClickHouse ("MergeTree" when unset). With `map` each item commits on its
+   * own, so it needs mode "upsert" and neither `createTable` nor `truncate`. */
+  sinkDb(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { table?: string; mode?: string; connId?: string | Connection; uri?: string; keyColumns?: string[]; truncate?: boolean; createTable?: boolean; tableEngine?: string; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_db", name, buildConfig({
       table: options.table || "",
       mode: options.mode || "append",
@@ -875,10 +919,13 @@ export class Pipeline {
       create_table: options.createTable,
       table_engine: options.tableEngine,
       pool: options.pool,
-    }), input ? [input] : [], { nodeKey: options.nodeKey });
+    }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });
   }
 
-  sinkApi(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { url?: string; method?: string; body?: unknown; headers?: Config; connId?: string | Connection; nodeKey?: string } = {}): NodeRef {
+  /** With `map` each item's rows go in requests of their own, and
+   * `${item.column}` may be in the url's path or query, a header's value and
+   * the `body`. */
+  sinkApi(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { url?: string; method?: string; body?: unknown; headers?: Config; connId?: string | Connection; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_api", name, buildConfig({
       url: options.url || "",
       method: options.method || "POST",
@@ -887,7 +934,7 @@ export class Pipeline {
       conn_id: options.connId,
       ...retryConfig(options),
       pool: options.pool,
-    }), input ? [input] : [], { nodeKey: options.nodeKey });
+    }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });
   }
 
   /**

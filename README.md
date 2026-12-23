@@ -139,9 +139,26 @@ real AST inspection, which this SDK's "no bytecode inspection" v1
 contract does not have, so it still surfaces as a remote
 `ReferenceError` inside the worker rather than a local error.
 
+### Reading the newest file, and moving it aside
+
+`pick: "newest"` makes the file name in `path` a pattern and reads the most
+recently modified match. `afterRead: { moveTo: "archive/" }` moves the file to
+that directory once every node of the run has succeeded, so the next run does
+not read it again. Both work on the server's data directories, over SFTP and in
+S3, Google Cloud Storage and Azure Blob Storage, and need server 0.29.0.
+
+```ts
+pipeline.sourceFile("Partner orders", {
+  path: "inbound/orders_*.csv",
+  connId: "partner-sftp",
+  pick: "newest",
+  afterRead: { moveTo: "archive/" },
+});
+```
+
 ### Running a node once per item (`map`, ADR-050)
 
-`code`, `sourceDb`, `sourceApi` and `task` take a `map` option. The node
+`code`, `sourceDb`, `sourceApi`, `task` and the sinks take a `map` option. The node
 then runs once per row of `over` instead of once over its whole input:
 each row is its own item, with its own status, items run in parallel, and
 the node's output is every item's output combined. It compiles to the
@@ -167,9 +184,24 @@ pipeline.task("Score", customers, function score(rows) {
 |---|---|
 | `over` | The node whose rows are the items, or a record of name to node to zip several collections item by item. The edge from each is added for you. |
 | `key` | The column that identifies each item. Values must be present and unique. Without it, items are numbered by position. |
+| `groupBy` | For sinks: the column, or list of columns, whose values split the input into items. Not with `key`. |
 | `maxItems` | The most items the node may fan out into; more fail the node. Server default 1000. |
 | `maxParallel` | How many items run at once. Server default 4. |
 | `onItemFailure` | `"fail"` (default), `"continue"` (run all, then fail if any failed) or `"skip"` (leave failed items out). |
+
+A mapped sink writes its input in parts, one per value of `groupBy`, or one
+per row without it. `over` is the sink's own input:
+
+```ts
+pipeline.sinkFile("Per region", orders, {
+  path: "orders/${item.region}.csv",
+  map: { over: orders, groupBy: "region" },
+});
+```
+
+`sinkFile` needs an item value in `path`. `sinkApi` takes them in the URL,
+header values and the body. `sinkDb` takes none, and must be an upsert without
+`createTable` or `truncate`. Mapped sinks need server 0.29.0.
 
 Not to be confused with `pipeline.map(fn)`, which applies a function to
 each row inside one node. Deploy refuses a pipeline that maps unless the

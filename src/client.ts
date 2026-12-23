@@ -7,7 +7,7 @@
 
 import { APIError } from "./errors";
 import { JS_WRAPPER_VERSION } from "./code";
-import type { PipelineIR } from "./ir";
+import type { IRNode, PipelineIR } from "./ir";
 import { requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "./ir";
 import { loadToken } from "./credentials";
 import type { Pipeline } from "./pipeline";
@@ -24,6 +24,8 @@ export type Capabilities = {
   disabledNodeTypes?: string[];
   /** Node types a `map` block may be put on (ADR-050), when reported. */
   mapNodeTypes?: string[];
+  /** PUT /api/pipelines/by-pipeline-id/{pipeline_id} creates or replaces. */
+  pipelineUpsert: boolean;
   codeLanguages?: string[];
   codeJsWrapperVersion?: number;
   raw: Record<string, unknown>;
@@ -147,6 +149,14 @@ export class Run {
   }
 }
 
+/** Every node, with those inside groups. */
+function* allNodes(nodes: IRNode[] | undefined): Generator<IRNode> {
+  for (const node of nodes || []) {
+    yield node;
+    yield* allNodes(node.nodes);
+  }
+}
+
 export class Client {
   private token?: string;
   private readonly doFetch: typeof globalThis.fetch;
@@ -239,6 +249,8 @@ export class Client {
       nodeTypes: nodeTypeCapabilities ? Object.keys(nodeTypeCapabilities) : undefined,
       disabledNodeTypes: nodeTypeCapabilities || disabled ? disabled ?? [] : undefined,
       mapNodeTypes: mapTypes ?? undefined,
+      // Only a literal true: anything else means asking the older way.
+      pipelineUpsert: raw.pipeline_upsert === true,
       codeLanguages: raw.code_languages,
       codeJsWrapperVersion: raw.code_js_wrapper_version,
       raw,
@@ -269,6 +281,17 @@ export class Client {
       if (caps.disabledNodeTypes?.includes(type)) problems.push(`${type} nodes are disabled on this server`);
       else if (caps.nodeTypes && !caps.nodeTypes.includes(type) && !UNLISTED_NODE_TYPES.has(type)) {
         problems.push(`this server does not know the ${type} node type; upgrade the server`);
+      }
+    }
+    // A server from before these ignores them: it would look for a file named
+    // like the pattern, or leave the file for the next run to read again. They
+    // arrived in the same release as pipeline_upsert (0.29.0).
+    if (!caps.pipelineUpsert) {
+      const files = [...allNodes(ir.nodes)].filter((node) => node.type === "source_file");
+      for (const [option, key] of [["pick", "pick"], ["afterRead", "after_read"]]) {
+        if (files.some((node) => node.config[key] !== undefined)) {
+          problems.push(`this server ignores ${option} on source_file nodes; upgrade it to 0.29.0`);
+        }
       }
     }
     if (caps.mapNodeTypes) {
@@ -345,12 +368,20 @@ export class Client {
     return matches[0];
   }
 
-  /** Create-or-update by pipeline_id, after capability preflight. */
+  /** Create-or-update by pipeline_id, after capability preflight. A server
+   * that can do both in one request gets one, so two deploys at once cannot
+   * both create. On an older one the pipeline is looked up first. */
   async deploy(pipeline: Pipeline): Promise<unknown> {
-    await this.preflight(pipeline);
+    const caps = await this.preflight(pipeline);
+    const body = pipeline.toJSON();
+    if (caps?.pipelineUpsert && body.pipeline_id) {
+      return this.request(`/api/pipelines/by-pipeline-id/${encodeURIComponent(body.pipeline_id)}`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+    }
     const existing = await this.pipelines();
     const match = existing.find((item) => item.pipeline_id === pipeline.pipelineId);
-    const body = pipeline.toJSON();
     if (match) {
       return this.request(`/api/pipelines/${encodeURIComponent(match.id)}`, {
         method: "PUT",
