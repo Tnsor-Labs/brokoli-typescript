@@ -1,0 +1,48 @@
+name: Release
+
+# Pushing a version tag is the only thing that publishes to npm. npm trusts
+# this workflow file (trusted publishing), so there is no token to store.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm exchanges this for a one-time publishing token
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the package's version
+        run: test "v$(jq -r .version package.json)" = "$GITHUB_REF_NAME"
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/checkout@v4
+        with:
+          repository: Tnsor-Labs/brokoli-sdk
+          ref: main
+          path: brokoli-sdk
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+        env:
+          BROKOLI_PYTHON: python3
+          PYTHONPATH: ${{ github.workspace }}/brokoli-sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Publish, unless npm already has this version
+        run: |
+          name=$(jq -r .name package.json); version=$(jq -r .version package.json)
+          if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "$name@$version is already on npm"
+          else
+            npm publish
+          fi
