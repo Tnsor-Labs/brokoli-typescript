@@ -3,6 +3,7 @@
 import Ajv2020 from "ajv/dist/2020";
 import pipelineSchema from "../schema/pipeline-ir-2.2.json";
 import taskInterfaceSchema from "../schema/task-interface-v1.json";
+import { MAPPABLE_SINKS, mappedSinkProblems, sourceFileProblems } from "./nodeRules";
 import type { Pipeline } from "./pipeline";
 
 const platformReference = /\$\{(interval|env|param|secret|var|run)\.[^}]*\}/;
@@ -172,9 +173,13 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
 
   for (const node of data.nodes) {
     const c = node.config || {};
+    if (MAPPABLE_SINKS.has(node.type)) {
+      for (const [field, message] of mappedSinkProblems(node.type, c)) error(node.name, field, message);
+    }
     switch (node.type) {
       case "source_file":
         if (!c.path) error(node.name, "path", "Source File requires a 'path'");
+        for (const [field, message] of sourceFileProblems(c)) error(node.name, field, message);
         break;
       case "source_db":
         if (!c.query || (!c.conn_id && !c.uri)) error(node.name, "config", "Source DB requires query and conn_id or uri");
