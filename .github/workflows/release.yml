@@ -16,14 +16,14 @@ jobs:
       contents: read
       id-token: write # npm exchanges this for a one-time publishing token
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The tag is the package's version
         run: test "v$(jq -r .version package.json)" = "$GITHUB_REF_NAME"
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Tnsor-Labs/brokoli-sdk
           ref: main
@@ -34,7 +34,7 @@ jobs:
         env:
           BROKOLI_PYTHON: python3
           PYTHONPATH: ${{ github.workspace }}/brokoli-sdk
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
