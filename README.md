@@ -9,18 +9,17 @@ oracle, not by convention.
 
 ## Install
 
-The SDK runs on [Bun](https://bun.sh) and is installed from a tag of this
-repository. It is not on npm: the package called `brokoli` there is another
-project.
-
 ```sh
-bun add github:Tnsor-Labs/brokoli-typescript#v0.1.0
+bun add @tnsor-labs/brokoli
 ```
+
+The SDK needs [Bun](https://bun.sh): it is published as TypeScript and uses
+Bun's APIs. The npm package called `brokoli` is another project.
 
 ## Authoring
 
 ```ts
-import { Pipeline } from "brokoli";
+import { Pipeline } from "@tnsor-labs/brokoli";
 
 const pipeline = new Pipeline("Orders", { pipelineId: "orders" });
 const raw = pipeline.sourceFile("Read orders", { path: "orders.csv" });
@@ -87,7 +86,7 @@ before compilation, so emitted IR is byte-identical to the equivalent
 hand-written `.then()` chain:
 
 ```ts
-import { pipe } from "brokoli";
+import { pipe } from "@tnsor-labs/brokoli";
 
 const pipeline = pipe(
   "Quarterly Revenue", { pipelineId: "qrv-1" },
@@ -359,7 +358,7 @@ with sorted keys, the string the server reads), `connId`,
 ## Operating
 
 ```ts
-import { Client } from "brokoli";
+import { Client } from "@tnsor-labs/brokoli";
 
 const client = await Client.fromEnv("http://localhost:8090");
 await client.deploy(pipeline); // capability preflight + create-or-update
@@ -462,6 +461,14 @@ BROKOLI_USERNAME=admin BROKOLI_PASSWORD=... bun test tests/integration
 Every pipeline it deploys carries a unique `ts-itest-*` id and is
 deleted afterwards. Credentials also resolve from `BROKOLI_TOKEN` or
 the shared credentials file when username/password are not set.
+
+## Releasing
+
+1. Set `version` in `package.json` and merge it to `main`.
+2. Push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+`.github/workflows/release.yml` runs the tests and publishes to npm. npm trusts
+that workflow, so no token is stored.
 
 ## Development
 

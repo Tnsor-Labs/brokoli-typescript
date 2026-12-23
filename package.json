@@ -1,10 +1,26 @@
 {
-  "name": "brokoli",
+  "name": "@tnsor-labs/brokoli",
   "version": "0.1.0",
   "description": "Brokoli TypeScript SDK: compile declarative pipelines to Brokoli IR",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tnsor-Labs/brokoli-typescript.git"
+  },
+  "homepage": "https://github.com/Tnsor-Labs/brokoli-typescript#readme",
+  "engines": {
+    "bun": ">=1.2"
+  },
+  "files": [
+    "src",
+    "schema"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
-    "brokoli": "./src/cli.ts"
+    "brokoli": "src/cli.ts"
   },
   "exports": {
     ".": "./src/index.ts"
