@@ -17,6 +17,7 @@ import { requiredExecutionFeatures } from "../src/ir";
 import type { IRNode } from "../src/ir";
 import { Pipeline } from "../src/pipeline";
 import { PipelineError } from "../src/errors";
+import { validatePipeline } from "../src/validate";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 ajv.addSchema(taskInterfaceSchema);
@@ -69,6 +70,10 @@ describe("group IR shape", () => {
     expect(topIds).not.toContain("read");
     expect(topIds).not.toContain("shape");
     expect(ir.edges.some((e) => e.from === "read" && e.to === "shape")).toBe(false);
+  });
+
+  test("passes local validation", () => {
+    expect(validatePipeline(flatGroupPipeline()).errors).toEqual([]);
   });
 
   test("validates against the 2.3 schema and is rejected by 2.2", () => {

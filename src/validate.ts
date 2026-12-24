@@ -1,7 +1,7 @@
 /** Local structural validation — the checks that need no server. */
 
 import Ajv2020 from "ajv/dist/2020";
-import pipelineSchema from "../schema/pipeline-ir-2.2.json";
+import pipelineSchema from "../schema/pipeline-ir-2.3.json";
 import taskInterfaceSchema from "../schema/task-interface-v1.json";
 import { MAPPABLE_SINKS, mappedSinkProblems, sourceFileProblems } from "./nodeRules";
 import type { IRNode } from "./ir";
@@ -101,13 +101,13 @@ function partitionError(partition: unknown): string {
   return "";
 }
 
-// pipeline-ir-2.2.json's "interface"/"parameters" fields $ref into
+// pipeline-ir-2.3.json's "interface"/"parameters" fields $ref into
 // task-interface-v1.json by its own declared absolute $id -- register
 // it first so Ajv can resolve that relative "task-interface-v1.json#/..."
 // ref into the same https:// URL-space both schemas' $id declare (the
 // same cross-file resolution the core Go test suite needs; see
-// models/ir_schema_contract_test.go there). 2.2 is a strict superset of
-// 2.0/2.1 (a document using neither field is a valid 2.2 document), so
+// models/ir_schema_contract_test.go there). 2.3 is a strict superset of
+// the versions before it (a document without groups is a valid one), so
 // this is the one schema every pipeline validates against regardless of
 // which ir_version it actually compiles to.
 // strictRequired: false -- task-interface-v1.json's parameter_declaration
@@ -283,9 +283,9 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         break;
       }
       case "migrate": {
-        const hasUris = c.source_uri && c.dest_uri;
-        const hasConns = c.source_conn_id && c.dest_conn_id;
-        if (!hasUris && !hasConns) error(node.name, "conn", "Migrate requires sourceUri + targetUri or sourceConnId + targetConnId");
+        if (!(c.source_uri || c.source_conn_id) || !(c.dest_uri || c.dest_conn_id)) {
+          error(node.name, "conn", "Migrate requires a source (sourceUri or sourceConnId) and a target (targetUri or targetConnId)");
+        }
         if (c.mode === "upsert" && !(Array.isArray(c.key_columns) && c.key_columns.length)) {
           error(node.name, "key_columns", "Migrate mode 'upsert' requires keyColumns");
         }

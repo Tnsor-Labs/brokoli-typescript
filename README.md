@@ -413,7 +413,7 @@ without opening it.
 | `src/code.ts` | TypeScript function serialization and generated wrapper scripts |
 | `src/device.ts` | device authorization and polling |
 | `src/testing.ts` | graph assertions, run snapshots, watch, live harness |
-| `schema/pipeline-ir-2.2.json`, `schema/task-interface-v1.json` | canonical IR schemas copied from core v0.18.12, used before semantic validation; `bun run check:schema` fails if they differ from that commit and warns if core has moved on |
+| `schema/pipeline-ir-2.3.json`, `schema/task-interface-v1.json` | canonical IR schemas copied from core v0.18.12, used before semantic validation; `bun run check:schema` fails if they differ from that commit and warns if core has moved on |
 
 `expectGraph(pipeline).hasEdge(from, to)` accepts any edge condition;
 pass `true` or `false` as the third argument to assert a specific branch.
