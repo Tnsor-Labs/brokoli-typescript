@@ -58,6 +58,36 @@ const OPTIONS_OLD_SERVERS_IGNORE = [
   ["migrate", "routeRejects", "route_rejects"],
 ] as const;
 
+/** A connection to save. */
+export type ConnectionSettings = {
+  /** `postgres`, `mysql`, `s3`, `sftp`, and the other types of the server. */
+  type: string;
+  host?: string;
+  port?: number;
+  schema?: string;
+  login?: string;
+  password?: string;
+  /** The settings that belong to the type, which its page in the
+   * documentation lists. */
+  extra?: Record<string, unknown>;
+  description?: string;
+  /** How many nodes may use the connection at once. */
+  maxConcurrent?: number;
+  /** A secret reference in place of `password`, or of `extra`. */
+  passwordRef?: string;
+  extraRef?: string;
+  /** The installed native driver build to read through; `null` unpins it. */
+  driverIdentity?: { name: string; version: string; library_sha256: string } | null;
+  /** SFTP: the server's key, or connect without checking it. */
+  hostKey?: string;
+  insecureSkipHostKeyCheck?: boolean;
+};
+
+export type VariableType = "string" | "number" | "json" | "secret";
+
+// The server stores a conn_id in lower case.
+const connectionPath = (connId: string) => `/api/connections/${encodeURIComponent(connId.trim().toLowerCase())}`;
+
 /** The backfill request field and text for one bound: a bare date is a
  * whole day (end inclusive) in the legacy *_date field; an instant is an
  * RFC3339 start/end. */
@@ -406,6 +436,94 @@ export class Client {
       });
     }
     return this.request("/api/pipelines", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  /** The workspace's connections, without their passwords. */
+  async connections(): Promise<Array<Record<string, any>>> {
+    return (await this.request("/api/connections")) ?? [];
+  }
+
+  /** One connection, without its password. An APIError with status 404 when
+   * there is none. */
+  connection(connId: string): Promise<Record<string, any>> {
+    return this.request(connectionPath(connId));
+  }
+
+  /** Create the connection `connId`, or replace it, and return it. Replacing
+   * one without `password` or `extra` keeps the stored ones, unless its type,
+   * host or port changes. Every other setting you leave out is cleared. */
+  async saveConnection(connId: string, settings: ConnectionSettings): Promise<Record<string, any>> {
+    // What an environment variable that is not set gives.
+    if ("password" in settings && settings.password === undefined) {
+      throw new TypeError(`saveConnection(${JSON.stringify(connId)}) was given no password; leave it out to keep the stored one`);
+    }
+    const body = JSON.stringify({
+      conn_id: connId.trim().toLowerCase(),
+      type: settings.type,
+      description: settings.description ?? "",
+      host: settings.host ?? "",
+      port: settings.port ?? 0,
+      schema: settings.schema ?? "",
+      login: settings.login ?? "",
+      password: settings.password,
+      extra: settings.extra && JSON.stringify(settings.extra),
+      max_concurrent: settings.maxConcurrent ?? 0,
+      password_ref: settings.passwordRef,
+      extra_ref: settings.extraRef,
+      driver_identity: settings.driverIdentity,
+      host_key: settings.hostKey,
+      insecure_skip_host_key_check: settings.insecureSkipHostKeyCheck,
+    });
+    try {
+      return await this.request(connectionPath(connId), { method: "PUT", body });
+    } catch (error) {
+      if (!(error instanceof APIError && error.status === 404)) throw error;
+    }
+    return this.request("/api/connections", { method: "POST", body });
+  }
+
+  /** Connect with a saved connection, from the server. `error` has the reason
+   * when `success` is false. */
+  testConnection(connId: string): Promise<{ success: boolean; message?: string; error?: string }> {
+    return this.request(`${connectionPath(connId)}/test`, { method: "POST", body: JSON.stringify({}) });
+  }
+
+  /** Delete a connection. Pipelines that use it then fail. */
+  async deleteConnection(connId: string): Promise<void> {
+    await this.request(connectionPath(connId), { method: "DELETE" });
+  }
+
+  /** The workspace's variables, with the value of a secret masked. */
+  async variables(): Promise<Array<Record<string, any>>> {
+    return (await this.request("/api/variables")) ?? [];
+  }
+
+  /** Create or replace the variable that `${var.key}` reads. Without a `type`
+   * a number is a "number", an object or array is "json", and anything else is
+   * a "string". A "secret" is stored encrypted, and the server does not show it
+   * again. */
+  async setVariable(
+    key: string,
+    value: unknown,
+    options: { type?: VariableType; description?: string } = {},
+  ): Promise<Record<string, any>> {
+    // What an environment variable that is not set gives.
+    if (value === undefined) throw new TypeError(`setVariable(${JSON.stringify(key)}) was given no value`);
+    const inferred = typeof value === "number" ? "number" : value !== null && typeof value === "object" ? "json" : "string";
+    return this.request("/api/variables", {
+      method: "POST",
+      body: JSON.stringify({
+        key,
+        value: typeof value === "string" ? value : JSON.stringify(value),
+        type: options.type ?? inferred,
+        description: options.description ?? "",
+      }),
+    });
+  }
+
+  /** Delete a variable. */
+  async deleteVariable(key: string): Promise<void> {
+    await this.request(`/api/variables/${encodeURIComponent(key)}`, { method: "DELETE" });
   }
 
   /** Start a run. `params` are the text values that `${param.name}` reads.

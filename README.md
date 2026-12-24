@@ -305,6 +305,28 @@ saved the generator. The server's
 has the rules. Deploy refuses a server that does not list `pipeline-generators`
 in `/api/capabilities`.
 
+### Running another pipeline as a step
+
+```ts
+const orders = pipeline.call("Load orders", "load-orders", { params: { day: "${run.date}" } });
+```
+
+`call` starts the other pipeline and continues when its run has succeeded. It
+returns one row about that run, and not its data.
+
+### Being told when something fails
+
+```ts
+new Pipeline("Orders", {
+  hooks: {
+    on_failure: "https://ops.example.com/hook",       // the run failed
+    on_node_failure: "https://ops.example.com/hook",  // a node failed
+  },
+});
+```
+
+`on_start` and `on_success` work the same way.
+
 ### Waits, contracts, shell commands and migrations
 
 `wait` parks a run until a condition holds without holding a concurrency
@@ -408,6 +430,22 @@ outside Brokoli, such as sinks, with everything after it. `backfill`
 takes bare dates as whole days (end inclusive), RFC3339 strings or
 `Date`s as instants, and `force: true` to re-run succeeded intervals or
 backfill a pipeline that never references its interval.
+
+A script can create the connections and variables that your pipelines use:
+
+```ts
+await client.saveConnection("warehouse", {                       // creates or replaces
+  type: "postgres", host: "db.example.com", port: 5432, schema: "analytics",
+  login: "etl", password: process.env.WAREHOUSE_PASSWORD,
+  extra: { sslmode: "require" }, maxConcurrent: 4,
+});
+await client.testConnection("warehouse");                        // { success: true, message: ... }
+await client.setVariable("region", "emea");                      // what ${var.region} reads
+await client.setVariable("api_key", process.env.API_KEY, { type: "secret" });
+```
+
+`extra` holds the settings of the connection's type. Replacing a connection
+without `password` keeps the stored one.
 
 On a multi-workspace server, `new Client(url, { workspace })`,
 `BROKOLI_WORKSPACE` or the CLI's `--workspace` sends `X-Workspace-ID` on
