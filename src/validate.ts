@@ -183,7 +183,8 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
       error(from.name, "edges", `Invalid connection: node ${JSON.stringify(from.name)} (type ${from.type}) cannot have outgoing edges`);
     }
     const to = nodeById.get(edge.to);
-    if (to && to.capabilities.includes("source") && !mapOverSources(to.config).has(edge.from)) {
+    // An edge into a call orders it, since server 0.32.
+    if (to && to.type !== "call" && to.capabilities.includes("source") && !mapOverSources(to.config).has(edge.from)) {
       error(to.name, "edges", `Invalid connection: node ${JSON.stringify(to.name)} (type ${to.type}) cannot receive incoming edges`);
     }
   }

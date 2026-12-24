@@ -79,13 +79,24 @@ describe("call", () => {
     expect(requiredExecutionFeatures(p.toJSON())).toContain("call");
   });
 
-  test("needs a pipeline, and takes no input", () => {
+  test("needs a pipeline", () => {
     const empty = new Pipeline("p");
     empty.call("Nothing", "");
     expect(validatePipeline(empty).errors.map((e) => e.field)).toEqual(["pipeline_id"]);
-    const fed = new Pipeline("q");
-    fed.edge(fed.sourceFile("In", { path: "a.csv" }), fed.call("Regions", "load-regions"));
-    expect(validatePipeline(fed).errors.map((e) => e.message).join()).toContain("cannot receive incoming edges");
+  });
+
+  test("can be ordered, or stand alone", () => {
+    const p = new Pipeline("p");
+    const first = p.call("Regions", "load-regions");
+    const second = p.call("Orders", "load-orders", { after: first });
+    p.call("Report", "build-report", { after: [first, second] });
+    p.call("Apart", "clean-up");
+    expect(validatePipeline(p).errors).toEqual([]);
+    expect(p.toJSON().edges).toEqual([
+      { from: "regions_1", to: "orders_1" },
+      { from: "regions_1", to: "report_1" },
+      { from: "orders_1", to: "report_1" },
+    ]);
   });
 });
 
