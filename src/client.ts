@@ -8,7 +8,7 @@
 import { APIError } from "./errors";
 import { JS_WRAPPER_VERSION } from "./code";
 import type { IRNode, PipelineIR } from "./ir";
-import { requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "./ir";
+import { NODE_TYPES, requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "./ir";
 import { loadToken } from "./credentials";
 import type { Pipeline } from "./pipeline";
 
@@ -325,7 +325,9 @@ export class Client {
     const problems: string[] = [];
     for (const type of [...new Set([...allNodes(ir.nodes)].map((node) => node.type))].sort()) {
       if (caps.disabledNodeTypes?.includes(type)) problems.push(`${type} nodes are disabled on this server`);
-      else if (caps.nodeTypes && !caps.nodeTypes.includes(type) && !UNLISTED_NODE_TYPES.has(type)) {
+      else if (caps.nodeTypes && !caps.nodeTypes.includes(type) && NODE_TYPES.has(type) && !UNLISTED_NODE_TYPES.has(type)) {
+        // A plugin's type is not listed either; the server refuses the pipeline
+        // when the plugin is not installed.
         problems.push(`this server does not know the ${type} node type; upgrade the server`);
       }
     }
@@ -491,6 +493,31 @@ export class Client {
   /** Delete a connection. Pipelines that use it then fail. */
   async deleteConnection(connId: string): Promise<void> {
     await this.request(connectionPath(connId), { method: "DELETE" });
+  }
+
+  /** Let the schedule and the triggers of a pipeline start it. */
+  async enablePipeline(identifier: string): Promise<void> {
+    await this.setEnabled(identifier, "enable");
+  }
+
+  /** Pause a pipeline: neither its schedule nor a trigger starts it. It can
+   * still be run by hand. The next deploy sets it to the `enabled` of the
+   * Pipeline, which is `true` unless it says otherwise. */
+  async disablePipeline(identifier: string): Promise<void> {
+    await this.setEnabled(identifier, "disable");
+  }
+
+  private async setEnabled(identifier: string, action: "enable" | "disable"): Promise<void> {
+    const { id } = await this.pipeline(identifier);
+    const answer = await this.request("/api/pipelines/bulk", { method: "POST", body: JSON.stringify({ action, ids: [id] }) });
+    const failure = answer?.errors?.[0];
+    if (failure) throw new APIError(`Cannot ${action} the pipeline: ${failure.error}`, 400);
+  }
+
+  /** Delete a pipeline and its history. One that others depend on is refused. */
+  async deletePipeline(identifier: string): Promise<void> {
+    const { id } = await this.pipeline(identifier);
+    await this.request(`/api/pipelines/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
   /** The workspace's variables, with the value of a secret masked. */
