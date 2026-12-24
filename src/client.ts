@@ -76,7 +76,8 @@ export type ConnectionSettings = {
   /** A secret reference in place of `password`, or of `extra`. */
   passwordRef?: string;
   extraRef?: string;
-  driverIdentity?: string;
+  /** The installed native driver build to read through; `null` unpins it. */
+  driverIdentity?: { name: string; version: string; library_sha256: string } | null;
   /** SFTP: the server's key, or connect without checking it. */
   hostKey?: string;
   insecureSkipHostKeyCheck?: boolean;
