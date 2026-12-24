@@ -397,11 +397,15 @@ export class Client {
     return this.request("/api/pipelines", { method: "POST", body: JSON.stringify(body) });
   }
 
-  async run(identifier: string, params?: Record<string, string>): Promise<Run> {
+  /** Start a run. `params` are the text values that `${param.name}` reads.
+   * `parameters` are the ones the pipeline declares: the server checks them
+   * against the declaration and refuses the run if one is missing or has
+   * another type. */
+  async run(identifier: string, params?: Record<string, string>, parameters?: Record<string, unknown>): Promise<Run> {
     const target = await this.pipeline(identifier);
     const response = await this.request(`/api/pipelines/${encodeURIComponent(target.id)}/run`, {
       method: "POST",
-      ...(params ? { body: JSON.stringify({ params }) } : {}),
+      ...(params || parameters ? { body: JSON.stringify({ params, parameters }) } : {}),
     });
     const id = response.run_id || response.id || response.run?.id;
     if (!id) throw new APIError("Trigger response did not contain a run ID", 0, response);
@@ -425,9 +429,10 @@ export class Client {
     return this.resume(runId, options);
   }
 
-  /** Execute the pipeline on up to 10 rows per node without recording a
-   * run. It really runs the nodes against their connections: a sink still
-   * writes. Returns `{results}`, plus `error` when a node failed. */
+  /** Preview the pipeline on up to 10 rows per node without recording a run.
+   * Sources and code run for real, against their connections. Nodes that
+   * could write outside Brokoli are held back, with everything after them.
+   * Returns `{results}`, plus `error` when a node failed. */
   async dryRun(identifier: string): Promise<{ results: unknown; error?: string }> {
     const pipeline = await this.pipeline(identifier);
     return this.request(`/api/pipelines/${encodeURIComponent(pipeline.id)}/dry-run`, {

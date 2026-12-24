@@ -37,3 +37,15 @@ test("a refusal is printed with the server's reason", async () => {
   expect(code).toBe(1);
   expect(stderr).toContain("403: you may not read runs");
 });
+
+test("declared parameters are sent as JSON, or as text", async () => {
+  let sent: any;
+  const args = ["run", "orders", "--parameter=days=7", "--parameter=region=eu", '--parameter=code="7"'];
+  const { code, stderr } = await run(args, async (request) => {
+    if (request.method === "GET") return Response.json([{ id: "1", pipeline_id: "orders", name: "Orders" }]);
+    sent = await request.json();
+    return Response.json({ id: "run-1" });
+  });
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  expect(sent).toEqual({ parameters: { days: 7, region: "eu", code: "7" } });
+});
