@@ -131,6 +131,17 @@ describe("the deploy gate", () => {
     await expect(serve({ pipeline_upsert: false }).client.preflight(p)).rejects.toThrow(/ignores pick/);
   });
 
+  test("a migrate option that an older server ignores", async () => {
+    const copy = { sourceConnId: "a", targetConnId: "b", query: "SELECT * FROM t", table: "t", mode: "upsert", keyColumns: ["id"] };
+    const plain = new Pipeline("m", { pipelineId: "m" });
+    plain.migrate("Copy", copy);
+    await serve({ pipeline_upsert: false }).client.preflight(plain);
+    const incremental = new Pipeline("i", { pipelineId: "i" });
+    incremental.migrate("Copy", { ...copy, cursorColumn: "upd" });
+    await serve().client.preflight(incremental);
+    await expect(serve({ pipeline_upsert: false }).client.preflight(incremental)).rejects.toThrow(/ignores cursorColumn on migrate nodes.*0\.29\.0/);
+  });
+
   test("a plain sourceFile needs nothing new", async () => {
     const p = new Pipeline("f", { pipelineId: "f" });
     p.sourceFile("Read", { path: "a.csv" });

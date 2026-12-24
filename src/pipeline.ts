@@ -956,11 +956,30 @@ export class Pipeline {
    * that run in parallel and retry independently; a partitioned copy must
    * be an upsert whose `keyColumns` include the partition column, into a
    * table that already exists.
+   *
+   * `cursorColumn` makes the copy incremental: after a first full copy, each
+   * run reads the rows at or past the largest value it has seen in that
+   * column. It needs `mode` "upsert". `cursorNullPolicy` says what to do when
+   * rows have no value there, which a later run never reads.
+   *
+   * `cdc` follows a PostgreSQL table through its change log, deletes included,
+   * after a first full copy. It needs `sourceTable` and `keyColumns`; without
+   * a `query` the first run copies the whole table.
+   *
+   * `driftPolicy` says what to do with a column the source gained, with
+   * `createTable`. `deletePolicy` "soft_delete" marks the rows that left the
+   * source in `__brokoli_deleted_at`. `routeRejects` writes the rows that the
+   * target refuses to `<table>_rejects` and goes on.
+   *
+   * The options from `cursorColumn` on need server 0.29.0 or newer.
    */
   migrate(name: string, options: RetryOptions & PoolOption & {
     sourceUri?: string; targetUri?: string; query?: string; table?: string; mode?: string;
     keyColumns?: string[]; sourceConnId?: string | Connection; targetConnId?: string | Connection;
     dialect?: string; chunkSize?: number; createTable?: boolean; partition?: MigratePartition;
+    cursorColumn?: string; cursorNullPolicy?: "stop" | "warn"; driftPolicy?: "add" | "fail" | "ignore";
+    deletePolicy?: "soft_delete"; routeRejects?: boolean;
+    cdc?: boolean; sourceTable?: string; cdcMaxBatch?: number;
     nodeKey?: string;
   } = {}): DatasetRef {
     const partition = options.partition && buildConfig({
@@ -972,7 +991,7 @@ export class Pipeline {
     return this.register("migrate", name, buildConfig({
       source_uri: options.sourceUri || "",
       dest_uri: options.targetUri || "",
-      source_query: options.query || "",
+      source_query: options.query || (options.cdc && options.sourceTable ? `SELECT * FROM ${options.sourceTable}` : ""),
       dest_table: options.table || "",
       mode: options.mode || "append",
       source_conn_id: options.sourceConnId,
@@ -981,6 +1000,15 @@ export class Pipeline {
       dialect: options.dialect,
       chunk_size: options.chunkSize,
       create_table: options.createTable,
+      incremental: options.cursorColumn ? true : undefined,
+      cursor_column: options.cursorColumn,
+      cursor_null_policy: options.cursorNullPolicy,
+      drift_policy: options.driftPolicy,
+      delete_policy: options.deletePolicy,
+      route_rejects: options.routeRejects,
+      cdc: options.cdc,
+      source_table: options.sourceTable,
+      cdc_max_batch: options.cdcMaxBatch,
       ...retryConfig(options),
       partition,
       pool: options.pool,
