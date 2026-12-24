@@ -164,3 +164,17 @@ describe("deploy", () => {
     }
   });
 });
+
+test.each([
+  ["out.json", undefined, true],
+  ["out.JSON", "sql", true],
+  ["out.json", "json", false],
+  ["out.csv", undefined, false],
+  ["out.txt", undefined, false],
+  ["json", undefined, false],
+] as const)("a file named %s written as %s warns: %p", (path, format, warned) => {
+  const p = new Pipeline("p");
+  p.sinkFile("Out", p.sourceFile("In", { path: "in.csv" }), { path, format });
+  const { valid, warnings } = validatePipeline(p);
+  expect({ valid, fields: warnings.filter((w) => w.nodeName === "Out").map((w) => w.field) }).toEqual({ valid: true, fields: warned ? ["format"] : [] });
+});

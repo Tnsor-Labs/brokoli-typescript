@@ -25,6 +25,26 @@ function flag(name: string, fallback = ""): string {
   return value?.startsWith("-") ? fallback : value || fallback;
 }
 
+/** The name=value of every flag that starts with `prefix`, or undefined. Only
+ * the first "=" separates: the value may hold more. */
+function pairs(prefix: string): [string, string][] | undefined {
+  const found = argv
+    .filter((x) => x.startsWith(prefix))
+    .map((x): [string, string] => {
+      const [name, ...value] = x.slice(prefix.length).split("=");
+      return [name!, value.join("=")];
+    });
+  return found.length ? found : undefined;
+}
+
+function jsonOrText(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
 function usage(): void {
   console.error("Usage: brokoli compile|validate|deploy|diff|run|status|logs|cancel|retry|backfill|dry-run|auth ... [--workspace ID]");
 }
@@ -91,16 +111,9 @@ try {
     }
   } else if (command === "run") {
     const api = await client();
-    const params = Object.fromEntries(
-      argv
-        .filter((x) => x.startsWith("--param="))
-        .map((x) => {
-          // Only the first "=" separates: the value may hold more.
-          const [name, ...value] = x.slice("--param=".length).split("=");
-          return [name, value.join("=")];
-        }),
-    );
-    console.log((await api.run(argv[0], Object.keys(params).length ? params : undefined)).id);
+    const params = pairs("--param=");
+    const parameters = pairs("--parameter=")?.map(([name, value]) => [name, jsonOrText(value)]);
+    console.log((await api.run(argv[0], params && Object.fromEntries(params), parameters && Object.fromEntries(parameters))).id);
   } else if (command === "status") {
     console.log(JSON.stringify(await (await client()).runHandle(argv[0]).detail(), null, 2));
   } else if (command === "logs") {

@@ -213,6 +213,13 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         break;
       case "sink_file":
         if (!c.path) error(node.name, "path", "Sink File requires a 'path'");
+        {
+          const extension = /[^/]\.(csv|json|sql)$/i.exec(String(c.path ?? ""))?.[1]?.toLowerCase();
+          // Without a format the server goes by the extension.
+          if (c.format && extension && extension !== c.format) {
+            warning(node.name, "format", `The file is named .${extension} and ${c.format} is written to it`);
+          }
+        }
         break;
       case "sink_db":
         if (!c.table || (!c.conn_id && !c.uri)) error(node.name, "config", "Sink DB requires table and conn_id or uri");

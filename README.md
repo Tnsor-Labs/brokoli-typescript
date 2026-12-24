@@ -237,7 +237,7 @@ const perTable = pipeline.group(
   "Per table",
   { map: { over: tables, key: "table_name", onItemFailure: "continue" }, collect: "union" },
   (g) => {
-    const read = g.code("Read one table", undefined, { script: "output_data = { columns: ['table_name'], rows }" });
+    const read = g.code("Read one table", undefined, { language: "typescript", script: "output_data = { columns: ['table_name'], rows }" });
     g.transform("Shape", read, { rules: [] });
   },
 );
@@ -363,6 +363,8 @@ import { Client } from "@tnsor-labs/brokoli";
 const client = await Client.fromEnv("http://localhost:8090");
 await client.deploy(pipeline); // capability preflight + create-or-update
 const run = await client.run("orders");
+// client.run("orders", { day: "2026-10-14" })       what ${param.day} reads
+// client.run("orders", undefined, { days: 7 })      what the pipeline declares
 console.log(await run.wait());
 ```
 
@@ -370,12 +372,13 @@ console.log(await run.wait());
 not know or has disabled (its `/api/capabilities` reports both).
 
 ```ts
-await client.dryRun("orders");                                   // up to 10 rows per node; no run recorded
+await client.dryRun("orders");                                   // a preview: up to 10 rows per node, no run recorded
 const again = await run.resume({ fromNode: "load" });            // a NEW run; omit fromNode to restart at the failure
 await client.backfill("orders", { start: "2026-10-01", end: "2026-10-07" });
 ```
 
-A dry run really executes the nodes, so a sink still writes. `backfill`
+A dry run executes sources and code, and holds back what could write
+outside Brokoli, such as sinks, with everything after it. `backfill`
 takes bare dates as whole days (end inclusive), RFC3339 strings or
 `Date`s as instants, and `force: true` to re-run succeeded intervals or
 backfill a pipeline that never references its interval.
