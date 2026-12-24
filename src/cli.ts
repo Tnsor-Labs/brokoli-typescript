@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 /**
- * The SDK CLI. Operates on compiled IR files (JSON) and a Brokoli
- * server; auth resolution mirrors the Python CLI: --api-key beats
+ * The SDK CLI. Operates on TypeScript files that export pipelines, on
+ * compiled IR files (JSON), and on a Brokoli server; auth resolution mirrors the Python CLI: --api-key beats
  * BROKOLI_TOKEN beats the shared credentials file.
  */
 
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client, login } from "./client";
 import { deviceLogin } from "./device";
 import { canonicalJSON, irDigest, normalizeIR } from "./ir";
@@ -63,8 +65,19 @@ async function client(): Promise<Client> {
   return apiKey ? new Client(server, { apiKey, workspace }) : Client.fromEnv(server, { workspace });
 }
 
-async function readIR(file: string): Promise<PipelineIR> {
-  return JSON.parse(await readFile(file, "utf8"));
+/** The pipelines of a file: those that a TypeScript or JavaScript module
+ * exports, or the one that a compiled JSON file holds. */
+async function readPipelines(file: string): Promise<Pipeline[]> {
+  if (!/\.[cm]?[jt]s$/.test(file)) return [asPipeline(JSON.parse(await readFile(file, "utf8")))];
+  const exported = Object.values(await import(pathToFileURL(resolve(file)).href));
+  // One pipeline may be exported under two names. It is told by its shape,
+  // because the file may import another copy of this package.
+  const pipelines = [...new Set(exported)].filter(
+    (value): value is Pipeline =>
+      typeof (value as Pipeline)?.toJSON === "function" && typeof (value as Pipeline).pipelineId === "string",
+  );
+  if (!pipelines.length) throw new Error(`${file} exports no pipeline. Write: export const pipeline = new Pipeline(...)`);
+  return pipelines;
 }
 
 /** Wrap a compiled IR file so client methods that take a Pipeline can
@@ -91,24 +104,29 @@ try {
       });
     }
   } else if (command === "compile" || command === "validate" || command === "deploy" || command === "diff") {
-    const file = argv[0] || "pipeline.json";
-    const ir = await readIR(file);
-    if (command === "compile") {
-      console.log(canonicalJSON(normalizeIR(ir)));
-      console.error(irDigest(ir));
-    } else if (command === "validate") {
-      const result = validatePipeline(asPipeline(ir));
-      for (const issue of [...result.errors, ...result.warnings]) {
-        console.error(`[${issue.severity}] ${issue.nodeName}: ${issue.message}`);
+    const pipelines = await readPipelines(argv[0] || "pipeline.json");
+    let valid = true;
+    for (const pipeline of pipelines) {
+      if (command === "compile") {
+        const ir = pipeline.toJSON();
+        console.log(canonicalJSON(normalizeIR(ir)));
+        console.error(irDigest(ir));
+      } else if (command === "validate") {
+        const result = validatePipeline(pipeline);
+        for (const issue of [...result.errors, ...result.warnings]) {
+          console.error(`[${issue.severity}] ${issue.nodeName}: ${issue.message}`);
+        }
+        valid &&= result.valid;
+      } else if (command === "deploy") {
+        console.log(JSON.stringify(await (await client()).deploy(pipeline), null, 2));
+      } else {
+        const api = await client();
+        const ir = pipeline.toJSON();
+        const remote = await api.pipeline(ir.pipeline_id || ir.name);
+        console.log(diffIR(ir, await api.request(`/api/pipelines/${encodeURIComponent(remote.id)}`)));
       }
-      process.exit(result.valid ? 0 : 1);
-    } else if (command === "deploy") {
-      console.log(JSON.stringify(await (await client()).deploy(asPipeline(ir)), null, 2));
-    } else {
-      const api = await client();
-      const remote = await api.pipeline(ir.pipeline_id || ir.name);
-      console.log(diffIR(ir, await api.request(`/api/pipelines/${encodeURIComponent(remote.id)}`)));
     }
+    if (!valid) process.exit(1);
   } else if (command === "run") {
     const api = await client();
     const params = pairs("--param=");

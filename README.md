@@ -432,6 +432,15 @@ with sorted keys, the string the server reads), `connId`,
 
 ## Operating
 
+From the command line, `deploy` takes the file that exports the pipeline, and
+`validate`, `compile` and `diff` do too:
+
+```bash
+bunx brokoli deploy pipeline.ts --server http://localhost:8090
+```
+
+From a program:
+
 ```ts
 import { Client } from "@tnsor-labs/brokoli";
 
@@ -502,7 +511,7 @@ without opening it.
 | `src/pagination.ts` | API pagination strategies |
 | `src/credentials.ts` | the Python-compatible shared credentials store |
 | `src/validate.ts` | client-side pipeline validation |
-| `src/cli.ts` | `compile`/`validate`/`deploy`/`diff`/`run`/`status`/... over IR files |
+| `src/cli.ts` | `compile`/`validate`/`deploy`/`diff`/`run`/`status`/... over TypeScript and IR files |
 | `src/errors.ts` | `PipelineError`, `APIError` |
 | `src/code.ts` | TypeScript function serialization and generated wrapper scripts |
 | `src/device.ts` | device authorization and polling |

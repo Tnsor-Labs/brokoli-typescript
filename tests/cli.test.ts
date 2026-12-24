@@ -1,3 +1,6 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 
 /** Runs the command against a server that answers every request with answer. */
@@ -48,4 +51,56 @@ test("declared parameters are sent as JSON, or as text", async () => {
   });
   expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
   expect(sent).toEqual({ parameters: { days: 7, region: "eu", code: "7" } });
+});
+
+/** A file with `source`, which can import the SDK as "sdk". */
+async function file(name: string, source: string): Promise<string> {
+  const path = `${await mkdtemp(join(tmpdir(), "brokoli-cli-"))}/${name}`;
+  await Bun.write(path, source.replace('"sdk"', JSON.stringify(`${import.meta.dir}/../src/index.ts`)));
+  return path;
+}
+
+const PIPELINE_FILE = `import { Pipeline } from "sdk";
+function make(id: string) {
+  const p = new Pipeline(id, { pipelineId: id });
+  p.sinkFile("Save", p.sourceFile("Load", { path: "/data/in.csv" }), { path: "/data/out.csv" });
+  return p;
+}
+export const orders = make("orders");
+export const stock = make("stock");
+export default orders;
+export const other = { retries: 3 };
+const notExported = make("hidden");
+`;
+
+test("a TypeScript file deploys the pipelines it exports, each once", async () => {
+  const saved: string[] = [];
+  const { code, stderr } = await run(["deploy", await file("pipelines.ts", PIPELINE_FILE)], async (request) => {
+    if (request.method === "GET") return Response.json({ supported_ir_versions: ["2.0"], pipeline_upsert: true });
+    saved.push(((await request.json()) as any).pipeline_id);
+    return Response.json({ id: "1" });
+  });
+  expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  expect(saved.sort()).toEqual(["orders", "stock"]);
+});
+
+test("a file without a pipeline, and one that is not valid, are refused", async () => {
+  const none = () => Response.json({});
+  const empty = await run(["deploy", await file("empty.ts", "export const x = 1;")], none);
+  expect(empty.code).toBe(1);
+  expect(empty.stderr).toContain("exports no pipeline");
+
+  const broken = 'import { Pipeline } from "sdk";\nexport const p = new Pipeline("p");\np.sourceDb("Load", {});\nexport const q = new Pipeline("q");\nq.sourceFile("Load", { path: "/x.csv" });\n';
+  const invalid = await run(["validate", await file("broken.ts", broken)], none);
+  expect(invalid.code).toBe(1);
+  expect(invalid.stderr).toContain("Load");
+});
+
+test("a compiled file still works", async () => {
+  const source = await file("pipelines.ts", PIPELINE_FILE.replace('export const stock = make("stock");', ""));
+  const none = () => Response.json({});
+  const compiled = await run(["compile", source], none);
+  expect(compiled.code).toBe(0);
+  const again = await run(["compile", await file("pipeline.json", compiled.stdout)], none);
+  expect(again.stdout).toBe(compiled.stdout);
 });
