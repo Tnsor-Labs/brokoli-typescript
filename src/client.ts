@@ -452,6 +452,10 @@ export class Client {
    * one without `password` or `extra` keeps the stored ones, unless its type,
    * host or port changes. Every other setting you leave out is cleared. */
   async saveConnection(connId: string, settings: ConnectionSettings): Promise<Record<string, any>> {
+    // What an environment variable that is not set gives.
+    if ("password" in settings && settings.password === undefined) {
+      throw new TypeError(`saveConnection(${JSON.stringify(connId)}) was given no password; leave it out to keep the stored one`);
+    }
     const body = JSON.stringify({
       conn_id: connId.trim().toLowerCase(),
       type: settings.type,

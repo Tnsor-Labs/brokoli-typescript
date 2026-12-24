@@ -58,8 +58,9 @@ describe("connections and variables", () => {
     expect(sent[0].body).toMatchObject({ value: text, type: kind });
   });
 
-  test("a variable without a value is an error", async () => {
+  test("a variable or a password without a value is an error", async () => {
     const { client, sent } = recorded();
+    await expect(client.saveConnection("warehouse", { type: "postgres", password: undefined })).rejects.toThrow("no password");
     await expect(client.setVariable("api_key", undefined, { type: "secret" })).rejects.toThrow("no value");
     expect(sent).toEqual([]);
   });
