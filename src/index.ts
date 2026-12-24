@@ -84,7 +84,7 @@ export { highThroughput, publicApiSafe, strict } from "./executionProfiles";
 export { deviceLogin, pollForToken, requestDeviceAuthorization } from "./device";
 export type { DeviceGrant, DeviceLoginOptions } from "./device";
 export { Client, Run, TERMINAL_RUN_STATUSES, login } from "./client";
-export type { Capabilities, ClientOptions } from "./client";
+export type { Capabilities, ClientOptions, ConnectionSettings, VariableType } from "./client";
 export { validatePipeline } from "./validate";
 export type { ValidationIssue, ValidationResult } from "./validate";
 export { expectGraph, livePipeline, snapshotRun, watch } from "./testing";

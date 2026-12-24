@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -329,4 +330,50 @@ live("live server integration", () => {
     expect(result.error).toBeUndefined();
     expect(result.results).toBeTruthy();
   }, 60000);
+
+  test("a connection and a variable made by the client are used by a run", async () => {
+    const path = join(dir, "shop.db");
+    const db = new Database(path);
+    db.run("CREATE TABLE orders (id INTEGER, region TEXT)");
+    db.run("INSERT INTO orders VALUES (1, 'emea'), (2, 'apac')");
+    db.close();
+    const conn = pid("shop");
+    const variable = conn.replaceAll("-", "_");
+    try {
+      expect((await client.saveConnection(conn, { type: "sqlite", host: path })).conn_id).toBe(conn);
+      await client.saveConnection(conn, { type: "sqlite", host: path, maxConcurrent: 2 });
+      expect((await client.connection(conn)).max_concurrent).toBe(2);
+      expect((await client.connections()).filter((c) => c.conn_id === conn)).toHaveLength(1);
+      expect((await client.testConnection(conn)).success).toBe(true);
+      await client.setVariable(variable, "apac");
+      await client.setVariable(variable, "emea");
+      expect((await client.variables()).find((v) => v.key === variable)?.value).toBe("emea");
+
+      const pipeline = new Pipeline("TS uses them", { pipelineId: pid("uses") });
+      const rows = pipeline.sourceDb("Orders", { connId: conn, query: `SELECT id FROM orders WHERE region = '\${var.${variable}}'` });
+      pipeline.sinkFile("Out", rows, { path: join(dir, "uses.csv") });
+      await deploy(pipeline);
+      expect((await (await client.run(pid("uses"))).wait({ timeout: 60 })).status).toBe("success");
+      expect(readFileSync(join(dir, "uses.csv"), "utf8").trim().split(/\s+/)).toEqual(["id", "1"]);
+    } finally {
+      await client.deleteVariable(variable);
+      await client.deleteConnection(conn);
+    }
+    await expect(client.connection(conn)).rejects.toThrow("404");
+  }, 90000);
+
+  test("call runs another pipeline and waits for it", async () => {
+    writeFileSync(join(dir, "called-in.csv"), "id\n1\n");
+    const called = new Pipeline("TS called", { pipelineId: pid("called") });
+    called.sinkFile("Copy", called.sourceFile("Read", { path: join(dir, "called-in.csv") }), {
+      path: `${dir}/\${param.day}.sql`, format: "sql", table: "customers", dialect: "mysql", createTable: true,
+    });
+    await deploy(called);
+    const caller = new Pipeline("TS caller", { pipelineId: pid("caller") });
+    caller.sinkFile("Result", caller.call("Copy it", called, { params: { day: 20261014 } }), { path: join(dir, "result.csv") });
+    await deploy(caller);
+    expect((await (await client.run(pid("caller"))).wait({ timeout: 90 })).status).toBe("success");
+    expect(readFileSync(join(dir, "result.csv"), "utf8")).toContain("success");
+    expect(readFileSync(join(dir, "20261014.sql"), "utf8")).toContain("CREATE TABLE IF NOT EXISTS `customers`");
+  }, 120000);
 });

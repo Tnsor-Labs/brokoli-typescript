@@ -67,6 +67,14 @@ function mapOverSources(config: unknown): Set<string> {
   return new Set<string>();
 }
 
+// The settings of an SQL file: the option, and its key in the document.
+const SQL_FILE_OPTIONS = [
+  ["table", "table"],
+  ["dialect", "dialect"],
+  ["createTable", "create_table"],
+  ["batchSize", "batch_size"],
+] as const;
+
 /** Whether `nodes`, or a group among them, holds a node of `type`. */
 function containsType(nodes: IRNode[] | undefined, type: string): boolean {
   return (nodes || []).some((n) => n.type === type || containsType(n.nodes, type));
@@ -222,7 +230,16 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
           if (c.format && extension && extension !== c.format) {
             warning(node.name, "format", `The file is named .${extension} and ${c.format} is written to it`);
           }
+          const written = c.format || extension;
+          if (written && written !== "sql") {
+            for (const [option, key] of SQL_FILE_OPTIONS) {
+              if (key in c) warning(node.name, key, `${option} is only used with format "sql"`);
+            }
+          }
         }
+        break;
+      case "call":
+        if (!c.pipeline_id) error(node.name, "pipeline_id", "call requires the pipeline to run");
         break;
       case "sink_db":
         if (!c.table || (!c.conn_id && !c.uri)) error(node.name, "config", "Sink DB requires table and conn_id or uri");

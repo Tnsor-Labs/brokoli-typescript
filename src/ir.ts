@@ -111,6 +111,7 @@ export const NODE_TYPE_CAPABILITIES: Record<string, Capability[]> = {
   // compute+output node, whatever the collect mode.
   group: ["compute", "dataset-output"],
   apply_pipelines: ["compute", "dataset-output"],
+  call: ["source", "dataset-output"],
 };
 
 /** Fields the server assigns; normalization drops them (spec step 1). */
@@ -296,6 +297,8 @@ export const RUNTIME_EXISTENCE_FEATURES: readonly string[] = [
   // ADR-050 phase 4: a server without it cannot save what a generator
   // returns, so every run of one would fail.
   "pipeline-generators",
+  // A server without it does not know the node type.
+  "call",
 ];
 
 /** The execution features a compiled pipeline depends on — must match
@@ -354,6 +357,7 @@ export function requiredExecutionFeatures(ir: PipelineIR): string[] {
         features.add("node-map");
       }
       if (node.type === "apply_pipelines") features.add("pipeline-generators");
+      if (node.type === "call") features.add("call");
       if (node.type === "union") features.add("union");
       if (node.type === "dataset_map") features.add("dataset-map");
       if (node.type === "dataset_filter") features.add("dataset-filter");

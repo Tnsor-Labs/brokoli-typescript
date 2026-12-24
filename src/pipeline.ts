@@ -366,7 +366,7 @@ const REF_KINDS: Record<string, new (id: string, p: Pipeline, kind: string) => N
 };
 
 const HOOK_TYPES = ["webhook", "slack", "email"] as const;
-const HOOK_NAMES = ["on_start", "on_success", "on_failure"] as const;
+const HOOK_NAMES = ["on_start", "on_success", "on_failure", "on_node_failure"] as const;
 
 export type Hook = {
   type: (typeof HOOK_TYPES)[number];
@@ -905,12 +905,20 @@ export class Pipeline {
 
   /** With `map: { over: input, groupBy }` it writes one file per item, and
    * `path` has to use the item's values: "reports/${item.region}.csv". */
-  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
+  /** With `format: "sql"` the file has INSERT statements: `table` is the table
+   * they insert into (the file's name when unset), `dialect` decides the
+   * quoting ("postgres", "mysql", ...), `createTable` writes a CREATE TABLE
+   * first, and `batchSize` is how many rows go in one statement (100). */
+  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; table?: string; dialect?: string; createTable?: boolean; batchSize?: number; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_file", name, buildConfig({
       path: options.path || "",
       format: options.format || "csv",
       conn_id: options.connId,
       compress: options.compress,
+      table: options.table,
+      dialect: options.dialect,
+      create_table: options.createTable,
+      batch_size: options.batchSize,
       ...retryConfig(options),
       pool: options.pool,
     }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });
@@ -1092,6 +1100,27 @@ export class Pipeline {
       poll_interval: goDuration(options.pollInterval),
       timeout: goDuration(options.timeout),
     }), options.input ? [options.input] : [], { nodeKey: options.nodeKey, kind: "dataset" });
+  }
+
+  /**
+   * Run another pipeline as a step, and continue when it has succeeded.
+   *
+   * `pipeline` is its `pipelineId`, or the Pipeline itself. It must be in the
+   * same workspace. `params` are the text values that its `${param.name}`
+   * references read.
+   *
+   * The called pipeline has a run of its own. This node fails when that run
+   * fails, is cancelled, or has not finished after 24 hours. It returns one row
+   * with `child_run_id`, `pipeline_id` and `status`, and not the data of the
+   * run. It takes no input.
+   */
+  call(name: string, pipeline: string | Pipeline, options: { params?: Record<string, unknown>; nodeKey?: string } = {}): DatasetRef {
+    // As text: the server writes a large number as 2.0261014e+07.
+    const params = Object.entries(options.params ?? {}).map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)]);
+    return this.register("call", name, buildConfig({
+      pipeline_id: typeof pipeline === "string" ? pipeline : pipeline.pipelineId,
+      params: params.length ? Object.fromEntries(params) : undefined,
+    }), [], { nodeKey: options.nodeKey, kind: "dataset" });
   }
 
   /**
