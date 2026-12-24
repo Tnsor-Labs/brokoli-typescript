@@ -15,6 +15,51 @@ const bashEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const goDuration = /^-?([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h)(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h))*$/;
 const waitRequires: Record<string, string> = { file_exists: "path", http: "url", pipeline: "pipeline_id" };
 const columnName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// What each transform rule needs, as the server's transformRuleRequirements
+// (engine/transform_requirements.go) has it. "a|b" is either of the two.
+const transformRules: Record<string, string[]> = {
+  rename_columns: ["mapping"],
+  rename: ["mapping"],
+  add_column: ["name", "expression"],
+  project: ["projections", "expression_version"],
+  projection: ["projections", "expression_version"],
+  filter_rows: ["condition"],
+  filter: ["condition"],
+  filter_native: ["predicate", "expression_version"],
+  apply_function: ["column", "function"],
+  function: ["column", "function"],
+  replace_values: ["column", "mapping"],
+  replace: ["column", "mapping"],
+  drop_columns: ["columns"],
+  drop: ["columns"],
+  sort: ["columns"],
+  deduplicate: ["columns"],
+  dedup: ["columns"],
+  aggregate: ["group_by", "agg_fields|aggregations"],
+  agg: ["group_by", "agg_fields|aggregations"],
+};
+
+function isEmpty(value: unknown): boolean {
+  return !value || (typeof value === "object" && Object.keys(value).length === 0);
+}
+
+function transformRuleProblems(rules: unknown): string[] {
+  if (!Array.isArray(rules)) return [];
+  return rules.flatMap((rule: Record<string, unknown> | null, i) => {
+    const kind = String(rule?.type);
+    if (!rule || !Object.hasOwn(transformRules, kind)) {
+      return [`rule ${i + 1}: the server has no transform rule "${kind}". It has ${Object.keys(transformRules).sort().join(", ")}`];
+    }
+    const missing = transformRules[kind]!
+      .filter((need) => need.split("|").every((field) => isEmpty(rule[field])))
+      .map((need) => `rule ${i + 1} (${kind}) requires ${need.split("|")[0]}`);
+    const single = ["columns", "group_by"]
+      .filter((field) => typeof rule[field] === "string")
+      .map((field) => `rule ${i + 1} (${kind}): ${field} must be a list`);
+    return [...missing, ...single];
+  });
+}
+
 const contractIrKeys = ["ir_version", "contract", "input", "rules"];
 const sinkRowsPlaceholder = "{{rows}}";
 
@@ -247,6 +292,9 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         if (c.mode === "upsert" && !(Array.isArray(c.key_columns) && c.key_columns.length)) {
           error(node.name, "key_columns", "Upsert requires key_columns naming a unique index");
         }
+        break;
+      case "transform":
+        transformRuleProblems(c.rules).forEach((problem) => error(node.name, "rules", problem));
         break;
       case "quality_check":
         if (!c.rules) error(node.name, "rules", "Quality Check requires at least one rule");
