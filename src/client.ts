@@ -200,6 +200,19 @@ function* allNodes(nodes: IRNode[] | undefined): Generator<IRNode> {
   }
 }
 
+/** A value as the server reads it. JSON has no dates or bytes, and rounds a
+ * whole number past 2^53, so these travel as an object with their kind. */
+function typedValue(value: unknown): unknown {
+  if (typeof value === "bigint") return { $bptd: "int64", value: String(value) };
+  if (value instanceof Date) return { $bptd: "timestamp", value: value.toISOString() };
+  if (value instanceof Uint8Array) return { $bptd: "bytes", value: Buffer.from(value).toString("base64") };
+  if (Array.isArray(value)) return value.map(typedValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typedValue(item)]));
+  }
+  return value;
+}
+
 export class Client {
   private token?: string;
   private readonly doFetch: typeof globalThis.fetch;
@@ -556,12 +569,12 @@ export class Client {
   /** Start a run. `params` are the text values that `${param.name}` reads.
    * `parameters` are the ones the pipeline declares: the server checks them
    * against the declaration and refuses the run if one is missing or has
-   * another type. */
+   * another type. A `Date`, a `bigint` or a `Uint8Array` can be given as it is. */
   async run(identifier: string, params?: Record<string, string>, parameters?: Record<string, unknown>): Promise<Run> {
     const target = await this.pipeline(identifier);
     const response = await this.request(`/api/pipelines/${encodeURIComponent(target.id)}/run`, {
       method: "POST",
-      ...(params || parameters ? { body: JSON.stringify({ params, parameters }) } : {}),
+      ...(params || parameters ? { body: JSON.stringify({ params, parameters: parameters && typedValue(parameters) }) } : {}),
     });
     const id = response.run_id || response.id || response.run?.id;
     if (!id) throw new APIError("Trigger response did not contain a run ID", 0, response);

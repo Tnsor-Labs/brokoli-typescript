@@ -117,6 +117,30 @@ describe("client", () => {
     expect(new Set(seen.map((s) => s.workspace))).toEqual(new Set(["team-a"]));
   });
 
+  test("a declared parameter that JSON has no form for is sent typed", async () => {
+    const seen: Seen[] = [];
+    const client = new Client("http://server", {
+      apiKey: "k",
+      fetch: fakeServer({ "GET /api/pipelines": PIPES, "POST /api/pipelines/uuid-1/run": { run_id: "r1" } }, seen),
+    });
+    await client.run("orders", undefined, {
+      id: 9007199254740993n,
+      since: new Date("2026-12-24T10:00:00Z"),
+      raw: new Uint8Array([0, 255]),
+      limits: [1, 0.5, 2n, null],
+      price: { $bptd: "decimal", value: "9.99" },
+    });
+    expect(seen.at(-1)?.body).toEqual({
+      parameters: {
+        id: { $bptd: "int64", value: "9007199254740993" },
+        since: { $bptd: "timestamp", value: "2026-12-24T10:00:00.000Z" },
+        raw: { $bptd: "bytes", value: "AP8=" },
+        limits: [1, 0.5, { $bptd: "int64", value: "2" }, null],
+        price: { $bptd: "decimal", value: "9.99" },
+      },
+    });
+  });
+
   test("fromEnv reads BROKOLI_WORKSPACE; an explicit workspace wins", async () => {
     const saved = { ws: process.env.BROKOLI_WORKSPACE, token: process.env.BROKOLI_TOKEN };
     process.env.BROKOLI_WORKSPACE = "from-env";
