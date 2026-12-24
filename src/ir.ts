@@ -8,6 +8,7 @@
  * Change nothing here without reading that spec first.
  */
 
+import type { DependencyRule } from "./dependencies";
 import type { ParameterDeclaration, TaskInterface } from "./schema";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -81,7 +82,7 @@ export type PipelineIR = {
   /** ADR-032 rollout step 3: pipeline-level typed parameter
    * declarations, keyed by name -- from task()'s `parameters` option. */
   parameters?: Record<string, ParameterDeclaration>;
-  dependency_rules?: unknown[];
+  dependency_rules?: DependencyRule[];
   webhook_url?: string;
   webhook_token?: string;
 };
@@ -113,6 +114,12 @@ export const NODE_TYPE_CAPABILITIES: Record<string, Capability[]> = {
   apply_pipelines: ["compute", "dataset-output"],
   call: ["source", "dataset-output"],
 };
+
+/** Every node type of the server itself. Any other is a plugin's. */
+export const NODE_TYPES: ReadonlySet<string> = new Set([
+  ...Object.keys(NODE_TYPE_CAPABILITIES),
+  "code", "condition", "join", "notify", "quality_check", "sql_generate", "task", "transform",
+]);
 
 /** Fields the server assigns; normalization drops them (spec step 1). */
 const SERVER_FIELDS = ["id", "source", "workspace_id", "org_id", "created_at", "updated_at"];

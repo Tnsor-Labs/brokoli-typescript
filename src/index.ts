@@ -63,11 +63,13 @@ export type {
   MigratePartition,
   NodeMap,
   PipelineOptions,
+  PluginOptions,
   PoolOption,
   RetryOptions,
   TaskOptions,
   WaitCondition,
 } from "./pipeline";
+export type { Dependency, PipelineReference } from "./dependencies";
 export { pipe } from "./pipe";
 export { bool, maybe, num, str } from "./cast";
 export { Connection, EnvVar, InterpolationRef, Param, ResourceRef, Secret, Variable } from "./resources";

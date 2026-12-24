@@ -27,7 +27,9 @@ import type {
   ValidateFunction,
 } from "./code";
 import type { Capability, CollectMode, Config, Edge, IRNode, PipelineIR } from "./ir";
-import { NODE_TYPE_CAPABILITIES, irDigest, renderIR } from "./ir";
+import { compileDependencies } from "./dependencies";
+import type { Dependency, DependencyRule, PipelineReference } from "./dependencies";
+import { NODE_TYPES, NODE_TYPE_CAPABILITIES, irDigest, renderIR } from "./ir";
 import { PaginationStrategy } from "./pagination";
 import type { Connection } from "./resources";
 import { joinDatasetSchema, projectDatasetSchema } from "./schema";
@@ -392,6 +394,29 @@ function coerceHook(name: string, value: HookInput): Hook {
   return out;
 }
 
+/** `params` as the text that `${param.name}` reads. */
+function textParams(params: Record<string, unknown> = {}): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(params)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)]),
+  );
+}
+
+const PLUGIN_CAPABILITIES: Record<"source" | "sink" | "transform", Capability[]> = {
+  source: ["source", "dataset-output"],
+  sink: ["sink"],
+  transform: ["compute", "dataset-output"],
+};
+
+export type PluginOptions = {
+  stream?: string;
+  config?: Config;
+  input?: NodeRef;
+  kind?: "source" | "sink" | "transform";
+  nodeKey?: string;
+};
+
 export type PipelineOptions = {
   pipelineId?: string;
   description?: string;
@@ -401,7 +426,12 @@ export type PipelineOptions = {
    * deploy preflight requires the data_intervals feature). */
   catchUp?: boolean;
   tags?: string[];
-  dependsOn?: string[];
+  /** Pipelines whose last run must have succeeded, or a rule for each. */
+  dependsOn?: Array<PipelineReference | Dependency>;
+  /** The defaults of `${param.name}`, which are text. */
+  params?: Record<string, unknown>;
+  /** `false` deploys the pipeline paused. Default: `true`. */
+  enabled?: boolean;
   /** "HH:MM" or "HH:MM Zone" — must complete by this time daily. */
   sla?: string;
   webhook?: boolean;
@@ -416,6 +446,9 @@ export class Pipeline {
   readonly catchUp: boolean;
   readonly tags: string[];
   readonly dependsOn: string[];
+  readonly dependencyRules: DependencyRule[];
+  readonly params: Record<string, string>;
+  readonly enabled: boolean;
   readonly sla: string;
   readonly webhook: boolean;
   readonly hooks?: Record<string, Hook>;
@@ -448,7 +481,11 @@ export class Pipeline {
     this.scheduleTimezone = options.scheduleTimezone || "";
     this.catchUp = options.catchUp || false;
     this.tags = options.tags ? [...options.tags] : [];
-    this.dependsOn = options.dependsOn ? [...options.dependsOn] : [];
+    const dependencies = compileDependencies(options.dependsOn ?? []);
+    this.dependsOn = dependencies.ids;
+    this.dependencyRules = dependencies.rules;
+    this.params = textParams(options.params);
+    this.enabled = options.enabled ?? true;
     this.sla = options.sla || "";
     this.webhook = options.webhook || false;
     if (options.hooks) {
@@ -1115,12 +1152,34 @@ export class Pipeline {
    * run. It takes no input.
    */
   call(name: string, pipeline: string | Pipeline, options: { params?: Record<string, unknown>; nodeKey?: string } = {}): DatasetRef {
-    // As text: the server writes a large number as 2.0261014e+07.
-    const params = Object.entries(options.params ?? {}).map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)]);
+    // As text: a server before 0.32 writes a large number as 2.0261014e+07.
+    const params = textParams(options.params);
     return this.register("call", name, buildConfig({
       pipeline_id: typeof pipeline === "string" ? pipeline : pipeline.pipelineId,
-      params: params.length ? Object.fromEntries(params) : undefined,
+      params: Object.keys(params).length ? params : undefined,
     }), [], { nodeKey: options.nodeKey, kind: "dataset" });
+  }
+
+  /**
+   * Run a node that a plugin on the server provides.
+   *
+   * `type` is the node type that the plugin declares, such as
+   * `"source_example_hello"`. A source or a sink also needs `stream`, the one of
+   * the plugin's streams to read or write. `config` holds the plugin's own
+   * settings. The plugin must be installed on the server before the deploy.
+   *
+   * `kind` is as the plugin declares. Leave it out when `type` starts with
+   * `source_` or `sink_`, or is a transform.
+   */
+  plugin(name: string, type: string, options: PluginOptions = {}): DatasetRef {
+    if (!type) throw new PipelineError(`plugin(${JSON.stringify(name)}): type is the node type that the plugin declares`);
+    if (NODE_TYPES.has(type)) throw new PipelineError(`plugin(${JSON.stringify(name)}): ${type} is a node type of Brokoli, not of a plugin`);
+    const prefix = type.split("_")[0];
+    const kind = options.kind ?? (prefix === "source" || prefix === "sink" ? prefix : "transform");
+    if (kind !== "transform" && !options.stream) throw new PipelineError(`plugin(${JSON.stringify(name)}): a ${kind} needs stream`);
+    return this.register(type, name, buildConfig({ ...options.config, stream: options.stream }), options.input ? [options.input] : [], {
+      nodeKey: options.nodeKey, kind: "dataset", capabilities: PLUGIN_CAPABILITIES[kind],
+    });
   }
 
   /**
@@ -1319,13 +1378,15 @@ export class Pipeline {
       name: this.name,
       description: this.description,
       schedule: this.schedule,
-      enabled: true,
+      enabled: this.enabled,
       ir_version: hasGroup ? "2.3" : usesTaskInterfaces ? "2.2" : this.edges.some((e) => e.condition !== undefined) ? "2.1" : "2.0",
       nodes: this.nodes.filter((n) => !this.nodeGroup.has(n.id)).map(serializeNode),
       edges: this.edges.filter((e) => !this.nodeGroup.has(e.from) && !this.nodeGroup.has(e.to)).map((e) => structuredClone(e)),
       tags: [...this.tags],
       depends_on: [...this.dependsOn],
     };
+    if (this.dependencyRules.length) ir.dependency_rules = structuredClone(this.dependencyRules);
+    if (Object.keys(this.params).length) ir.params = { ...this.params };
     if (this.scheduleTimezone) ir.schedule_timezone = this.scheduleTimezone;
     if (this.catchUp) ir.catchup = true;
     if (this.sla) {
