@@ -472,7 +472,11 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
   }
 
   if (!data.nodes.some((n) => n.capabilities.includes("source"))) {
-    warning("", "capabilities", "Pipeline has no source node");
+    const fed = new Set(data.edges.map((e) => e.to));
+    const starts = data.nodes.some((n) => ["code", "bash", "wait"].includes(n.type) && !fed.has(n.id));
+    warning("", "capabilities", starts
+      ? "Pipeline has no source node: servers up to v0.31 refuse it"
+      : "Pipeline has no source node: every node needs an input, so nothing can start it");
   }
   return { errors, warnings, valid: errors.length === 0 };
 }

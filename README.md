@@ -54,9 +54,9 @@ TypeScript and streaming code nodes fail closed when a server omits
 `supported_execution_features`; such a server cannot prove support for
 `code-typescript` or `code-streaming-emit`. This intentionally differs
 from Python SDK 0.8.0, which still permits streaming emit against legacy
-capability responses. No released server currently advertises these
-features, so TypeScript code-node deployment remains release-ordered
-behind the core runtime. Wrapper contract v1 is also matched exactly;
+capability responses. Servers since v0.11.0 advertise both;
+`code-typescript` only when the server finds Node.js. Wrapper contract v1
+is also matched exactly;
 compatible-version ranges can replace that conservative check when a v2
 contract exists.
 
