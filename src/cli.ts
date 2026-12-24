@@ -92,7 +92,13 @@ try {
   } else if (command === "run") {
     const api = await client();
     const params = Object.fromEntries(
-      argv.filter((x) => x.startsWith("--param=")).map((x) => x.slice(8).split("=", 2)),
+      argv
+        .filter((x) => x.startsWith("--param="))
+        .map((x) => {
+          // Only the first "=" separates: the value may hold more.
+          const [name, ...value] = x.slice("--param=".length).split("=");
+          return [name, value.join("=")];
+        }),
     );
     console.log((await api.run(argv[0], Object.keys(params).length ? params : undefined)).id);
   } else if (command === "status") {

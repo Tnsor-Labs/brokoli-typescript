@@ -112,6 +112,17 @@ describe("the deploy gate", () => {
     });
   }
 
+  test("a group, which the server announces as a feature and not as a node type", async () => {
+    const { p, rows } = withRows();
+    p.group("Each", { map: { over: rows } }, (g) => {
+      g.bash("Shell", undefined, { command: "true" });
+    });
+    const types = (names: string[]) => ({ node_type_capabilities: Object.fromEntries(names.map((n) => [n, []])) });
+    await serve(types(["code", "source_db", "source_file", "bash"])).client.preflight(p);
+    await expect(serve(types(["code", "source_db", "source_file"])).client.preflight(p)).rejects.toThrow(/does not know the bash node type/);
+    await expect(serve({ disabled_node_types: ["bash"] }).client.preflight(p)).rejects.toThrow(/bash nodes are disabled/);
+  });
+
   test("an option inside a group", async () => {
     const { p, rows } = withRows();
     p.group("Each", { map: { over: rows } }, (g) => {

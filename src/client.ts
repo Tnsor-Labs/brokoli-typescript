@@ -41,9 +41,9 @@ export type ClientOptions = {
   workspace?: string;
 };
 
-// The server lists every node type in node_type_capabilities except
-// "task", which its execution features gate instead.
-const UNLISTED_NODE_TYPES = new Set(["task"]);
+// The server lists every node type in node_type_capabilities except "task"
+// and "group", which its execution features gate instead.
+const UNLISTED_NODE_TYPES = new Set(["task", "group"]);
 
 /** The backfill request field and text for one bound: a bare date is a
  * whole day (end inclusive) in the legacy *_date field; an instant is an
@@ -218,7 +218,10 @@ export class Client {
     } catch {
       body = text;
     }
-    if (!response.ok) throw new APIError(`Brokoli API request failed: ${response.status}`, response.status, body);
+    if (!response.ok) {
+      const reason = body && typeof body === "object" && "error" in body ? `: ${(body as { error: unknown }).error}` : "";
+      throw new APIError(`Brokoli API request failed: ${response.status}${reason}`, response.status, body);
+    }
     return body;
   }
 
@@ -277,7 +280,7 @@ export class Client {
     // A node type the server predates, or one its operator disabled, would
     // be refused by its validator; say so before anything is saved.
     const problems: string[] = [];
-    for (const type of [...new Set(ir.nodes.map((node) => node.type))].sort()) {
+    for (const type of [...new Set([...allNodes(ir.nodes)].map((node) => node.type))].sort()) {
       if (caps.disabledNodeTypes?.includes(type)) problems.push(`${type} nodes are disabled on this server`);
       else if (caps.nodeTypes && !caps.nodeTypes.includes(type) && !UNLISTED_NODE_TYPES.has(type)) {
         problems.push(`this server does not know the ${type} node type; upgrade the server`);
@@ -295,7 +298,10 @@ export class Client {
       }
     }
     if (caps.mapNodeTypes) {
-      const mapped = [...new Set(ir.nodes.filter((node) => node.config.map !== undefined).map((node) => node.type))].sort();
+      // A group maps by nature, so mapNodeTypes does not list it.
+      const mapped = [
+        ...new Set(ir.nodes.filter((node) => node.config.map !== undefined && node.type !== "group").map((node) => node.type)),
+      ].sort();
       for (const type of mapped) {
         if (!caps.mapNodeTypes.includes(type)) {
           problems.push(`this server cannot map ${type} nodes (it maps ${[...caps.mapNodeTypes].sort().join(", ") || "none"})`);
