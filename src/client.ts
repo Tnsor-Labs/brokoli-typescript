@@ -45,6 +45,19 @@ export type ClientOptions = {
 // and "group", which its execution features gate instead.
 const UNLISTED_NODE_TYPES = new Set(["task", "group"]);
 
+// Options (node type, name here, name in the document) that a server from
+// before them ignores, which would give a wrong result and no error: a file
+// named like the pattern, a full copy instead of an incremental one.
+const OPTIONS_OLD_SERVERS_IGNORE = [
+  ["source_file", "pick", "pick"],
+  ["source_file", "afterRead", "after_read"],
+  ["migrate", "cursorColumn", "cursor_column"],
+  ["migrate", "cdc", "cdc"],
+  ["migrate", "driftPolicy", "drift_policy"],
+  ["migrate", "deletePolicy", "delete_policy"],
+  ["migrate", "routeRejects", "route_rejects"],
+] as const;
+
 /** The backfill request field and text for one bound: a bare date is a
  * whole day (end inclusive) in the legacy *_date field; an instant is an
  * RFC3339 start/end. */
@@ -286,14 +299,12 @@ export class Client {
         problems.push(`this server does not know the ${type} node type; upgrade the server`);
       }
     }
-    // A server from before these ignores them: it would look for a file named
-    // like the pattern, or leave the file for the next run to read again. They
-    // arrived in the same release as pipeline_upsert (0.29.0).
+    // pipeline_upsert arrived in 0.29.0, so a server without it is older.
     if (!caps.pipelineUpsert) {
-      const files = [...allNodes(ir.nodes)].filter((node) => node.type === "source_file");
-      for (const [option, key] of [["pick", "pick"], ["afterRead", "after_read"]]) {
-        if (files.some((node) => node.config[key] !== undefined)) {
-          problems.push(`this server ignores ${option} on source_file nodes; upgrade it to 0.29.0`);
+      const nodes = [...allNodes(ir.nodes)];
+      for (const [type, option, key] of OPTIONS_OLD_SERVERS_IGNORE) {
+        if (nodes.some((node) => node.type === type && node.config[key] !== undefined)) {
+          problems.push(`this server ignores ${option} on ${type} nodes; upgrade it to 0.29.0`);
         }
       }
     }

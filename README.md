@@ -348,6 +348,32 @@ pipeline.migrate("Copy events", {
 });
 ```
 
+`cursorColumn` makes a copy incremental: after the first full copy, each run
+reads the rows at or past the largest value it has seen in that column. It does
+not see deleted rows. `cdc` does: it follows a PostgreSQL table through its
+change log, which needs `wal_level=logical` at the source.
+
+```ts
+pipeline.migrate("New orders", {
+  sourceConnId: "crm", targetConnId: "warehouse", query: "SELECT * FROM orders", table: "orders",
+  mode: "upsert", keyColumns: ["id"], createTable: true, cursorColumn: "updated_at",
+});
+pipeline.migrate("Follow orders", {
+  sourceConnId: "shop", targetConnId: "warehouse", table: "orders",
+  cdc: true, sourceTable: "public.orders", keyColumns: ["id"], createTable: true,
+});
+```
+
+| Option | Values | What it does |
+|---|---|---|
+| `cursorNullPolicy` | `"stop"`, `"warn"` | What to do when rows have no value in `cursorColumn`. A later run never reads them |
+| `driftPolicy` | `"add"` (default), `"fail"`, `"ignore"` | What to do with a column that the source gained, with `createTable` |
+| `deletePolicy` | `"soft_delete"` | Keeps rows that left the source and marks them in `__brokoli_deleted_at` |
+| `routeRejects` | `true` | Writes the rows that the target refuses to `<table>_rejects` and goes on |
+| `cdcMaxBatch` | a number, 10000 by default | How many changes one run applies |
+
+These options need server 0.29.0.
+
 Every node that reads or writes data takes `retries`, `retryBackoff`,
 `retryDelay` (milliseconds), `timeout` (seconds) and `pool`, which puts
 it in a named concurrency pool on the server (without it, the pool of

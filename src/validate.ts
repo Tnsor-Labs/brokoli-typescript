@@ -14,7 +14,7 @@ const bashEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // durations with.
 const goDuration = /^-?([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h)(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|\u00b5s|ms|s|m|h))*$/;
 const waitRequires: Record<string, string> = { file_exists: "path", http: "url", pipeline: "pipeline_id" };
-const partitionColumn = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const columnName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const contractIrKeys = ["ir_version", "contract", "input", "rules"];
 const sinkRowsPlaceholder = "{{rows}}";
 
@@ -72,12 +72,15 @@ function containsType(nodes: IRNode[] | undefined, type: string): boolean {
   return (nodes || []).some((n) => n.type === type || containsType(n.nodes, type));
 }
 
+/** Whether the server substitutes something in the value when the node runs. */
+const isReference = (value: unknown) => typeof value === "string" && value.includes("${");
+
 /** Why a migrate partition spec is one the server refuses, or "" if it is
  * not. Mirrors the server's parseMigratePartitionConfig. */
 function partitionError(partition: unknown): string {
   if (!partition || typeof partition !== "object" || Array.isArray(partition)) return "partition must be an object";
   const p = partition as Record<string, unknown>;
-  if (typeof p.column !== "string" || !partitionColumn.test(p.column)) return "partition.column must be a simple SQL identifier";
+  if (typeof p.column !== "string" || !columnName.test(p.column)) return "partition.column must be a simple SQL identifier";
   const strategy = String(p.strategy ?? "").trim().toLowerCase();
   if (strategy !== "numeric" && strategy !== "date") return "partition.strategy must be numeric or date";
   const boundaries = p.boundaries;
@@ -295,6 +298,32 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         }
         if (c.mode === "upsert" && !(Array.isArray(c.key_columns) && c.key_columns.length)) {
           error(node.name, "key_columns", "Migrate mode 'upsert' requires keyColumns");
+        }
+        const hasKeys = Array.isArray(c.key_columns) && c.key_columns.length > 0;
+        const softDelete = c.delete_policy === "soft_delete";
+        const oneOf = (key: string, allowed: string[]) => {
+          const value = c[key];
+          if (value !== undefined && value !== "" && !isReference(value) && !allowed.includes(String(value))) {
+            error(node.name, key, `Migrate ${key} must be one of ${allowed.join(", ")}`);
+          }
+        };
+        oneOf("cursor_null_policy", ["stop", "warn"]);
+        oneOf("drift_policy", ["add", "fail", "ignore"]);
+        oneOf("delete_policy", ["soft_delete"]);
+        if (c.incremental) {
+          if (!columnName.test(String(c.cursor_column))) error(node.name, "cursor_column", "Migrate cursorColumn must be a plain column name");
+          if (c.mode !== "upsert") error(node.name, "mode", "Migrate cursorColumn needs mode 'upsert': the rows at the last cursor value are read again");
+          if (softDelete) error(node.name, "delete_policy", "Migrate deletePolicy reads the whole source to see what is gone, so it cannot be combined with cursorColumn");
+        }
+        if (c.cdc) {
+          if (!c.source_table) error(node.name, "source_table", "Migrate cdc needs sourceTable");
+          if (c.incremental) error(node.name, "cdc", "Migrate cdc cannot be combined with cursorColumn");
+        }
+        if ((c.cdc || softDelete) && !hasKeys) {
+          error(node.name, "key_columns", `Migrate ${c.cdc ? "cdc" : "deletePolicy"} needs keyColumns to tell rows apart`);
+        }
+        if ("partition" in c && (c.cdc || c.incremental || softDelete)) {
+          error(node.name, "partition", "Migrate partition cannot be combined with cdc, cursorColumn or deletePolicy");
         }
         if ("partition" in c) {
           // Mirrors the partitioned-migrate rules in the server's validator.

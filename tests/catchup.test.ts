@@ -72,6 +72,32 @@ describe("validation mirrors the server", () => {
     }
   });
 
+  test("migrate: incremental copies, change data capture, deletes and drift", () => {
+    const ends = { sourceConnId: "a", targetConnId: "b", table: "t" };
+    const upsert = { ...ends, query: "SELECT * FROM t", mode: "upsert", keyColumns: ["id"] };
+    const cdc = { ...ends, cdc: true, sourceTable: "t", keyColumns: ["id"] };
+    const partition = { column: "id", strategy: "numeric" as const, boundaries: [0, 10, 20] };
+    for (const options of [upsert, cdc, { ...upsert, cursorColumn: "upd" }, { ...upsert, driftPolicy: "${param.drift}" }]) {
+      expect(errorsFor((p) => p.migrate("M", options as never))).toEqual([]);
+    }
+    for (const [options, field] of [
+      [{ ...upsert, cursorColumn: "a.b" }, "cursor_column"],
+      [{ ...upsert, cursorColumn: "upd", mode: "append" }, "mode"],
+      [{ ...upsert, cursorColumn: "upd", cursorNullPolicy: "skip" }, "cursor_null_policy"],
+      [{ ...upsert, cursorColumn: "upd", deletePolicy: "soft_delete" }, "delete_policy"],
+      [{ ...upsert, deletePolicy: "hard" }, "delete_policy"],
+      [{ ...ends, query: "q", deletePolicy: "soft_delete" }, "key_columns"],
+      [{ ...upsert, driftPolicy: "drop" }, "drift_policy"],
+      [{ ...cdc, sourceTable: undefined }, "source_table"],
+      [{ ...cdc, keyColumns: undefined }, "key_columns"],
+      [{ ...cdc, mode: "upsert", cursorColumn: "upd" }, "cdc"],
+      [{ ...upsert, cursorColumn: "upd", partition }, "partition"],
+      [{ ...cdc, mode: "upsert", partition }, "partition"],
+    ] as const) {
+      expect(errorsFor((p) => p.migrate("M", options as never)).map((e) => e.field)).toEqual([field]);
+    }
+  });
+
   test("code: ${param} in a script and resource limits", () => {
     expect(errorsFor((p) => p.code("C", undefined, { script: 'const t = "${param.threshold}"' })).map((e) => e.field)).toContain("script");
     expect(errorsFor((p) => p.code("C", undefined, { script: "pass", maxMemoryMb: 0 })).map((e) => e.field)).toContain("max_memory_mb");
