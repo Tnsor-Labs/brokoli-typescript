@@ -627,7 +627,9 @@ export class Pipeline {
   }
 
   branch(from: ConditionRef, to: NodeRef, condition: boolean): void {
-    if (this.edges.filter((e) => e.to === from.nodeId).length !== 1) {
+    const inputs = this.edges.filter((e) => e.to === from.nodeId).length;
+    // The first node of a group reads the item, and no edge says so.
+    if (inputs !== 1 && !(inputs === 0 && this.nodeGroup.has(from.nodeId))) {
       throw new PipelineError("Condition must have exactly one input");
     }
     // The chain footgun (brokoli-sdk#81, same shape here): then() returns

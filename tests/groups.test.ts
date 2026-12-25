@@ -154,6 +154,51 @@ describe("per-item conditions", () => {
   });
 });
 
+describe("a condition's inputs", () => {
+  const start = () => {
+    const p = new Pipeline("cond");
+    return { p, t: p.sourceDb("Tables", { query: "SELECT 1", connId: "w", nodeKey: "t" }) };
+  };
+
+  test("a group can start with a condition", () => {
+    const { p, t } = start();
+    p.group("Per table", { map: { over: t }, collect: "none", nodeKey: "g" }, (g) => {
+      const gate = g.conditionNode("Gate", undefined, "row_count > 0", "gate");
+      const keep = g.transform("Keep", undefined, { rules: [], nodeKey: "keep" });
+      const skip = g.transform("Skip", undefined, { rules: [], nodeKey: "skip" });
+      gate.when(keep);
+      gate.otherwise(skip);
+      g.union("Both", keep, skip);
+    });
+    const ir = p.toJSON();
+    expect(validate23(ir)).toBe(true);
+    const routed = ir.nodes.find((n) => n.id === "g")!.edges!.filter((e) => e.condition !== undefined);
+    expect(routed.map((e) => [e.from, e.to, e.condition])).toEqual([
+      ["gate", "keep", true],
+      ["gate", "skip", false],
+    ]);
+  });
+
+  test("in a group it still takes only one", () => {
+    const { p, t } = start();
+    expect(() =>
+      p.group("Per table", { map: { over: t } }, (g) => {
+        const read = g.code("Read", undefined, { script: "output_data = rows" });
+        const gate = g.conditionNode("Gate", g.transform("Left", read, { rules: [] }), "row_count > 0");
+        g.transform("Right", read, { rules: [] }).then(gate);
+        gate.when(g.transform("Keep", undefined, { rules: [] }));
+      }),
+    ).toThrow("exactly one input");
+  });
+
+  test("outside the group it needs one", () => {
+    const { p, t } = start();
+    const gate = p.conditionNode("Gate", undefined, "row_count > 0");
+    p.group("Per table", { map: { over: t } }, (g) => void g.code("Read", undefined, { script: "output_data = rows" }));
+    expect(() => gate.when(p.transform("Keep", undefined, { rules: [] }))).toThrow("exactly one input");
+  });
+});
+
 describe("execution-feature gate", () => {
   test("a group requires mapped-groups, not node-map", () => {
     const features = requiredExecutionFeatures(flatGroupPipeline().toJSON());
