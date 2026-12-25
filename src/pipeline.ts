@@ -481,7 +481,7 @@ export class Pipeline {
     this.scheduleTimezone = options.scheduleTimezone || "";
     this.catchUp = options.catchUp || false;
     this.tags = options.tags ? [...options.tags] : [];
-    const dependencies = compileDependencies(options.dependsOn ?? []);
+    const dependencies = compileDependencies(name, options.dependsOn ?? []);
     this.dependsOn = dependencies.ids;
     this.dependencyRules = dependencies.rules;
     this.params = textParams(options.params);
