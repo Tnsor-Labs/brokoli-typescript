@@ -119,15 +119,22 @@ describe("TypeScript code-node authoring", () => {
     await expect(new Client("http://legacy", { fetch: fetcher }).preflight(p)).rejects.toThrow(/cannot prove compatibility/);
   });
 
-  test("refuses an incompatible JS wrapper version", async () => {
+  test("needs a JS wrapper of its version or a later one", async () => {
     const p = new Pipeline("Wrapper gate");
     p.task("Task", undefined, (rows) => ({ columns: [], rows }));
-    const fetcher = (async () => new Response(JSON.stringify({
-      supported_ir_versions: ["2.0", "2.1"],
-      supported_execution_features: ["code-typescript"],
-      code_js_wrapper_version: 2,
-    }))) as unknown as typeof fetch;
-    await expect(new Client("http://server", { fetch: fetcher }).preflight(p)).rejects.toThrow(/require JS wrapper version 1/);
+    const preflight = (version: number | undefined) => {
+      const fetcher = (async () => new Response(JSON.stringify({
+        supported_ir_versions: ["2.0", "2.1"],
+        supported_execution_features: ["code-typescript"],
+        code_js_wrapper_version: version,
+      }))) as unknown as typeof fetch;
+      return new Client("http://server", { fetch: fetcher }).preflight(p);
+    };
+    await preflight(1);
+    await preflight(2);
+    for (const version of [0, undefined]) {
+      await expect(preflight(version)).rejects.toThrow(/require JS wrapper version 1 or later/);
+    }
   });
 
   test("gates a task interface on task-interface-v1 via the ir_version check", async () => {
