@@ -437,7 +437,12 @@ From the command line, `deploy` takes the file that exports the pipeline, and
 
 ```bash
 bunx brokoli deploy pipeline.ts --server http://localhost:8090
+bunx brokoli deploy pipeline.ts --server http://localhost:8090 --watch
 ```
+
+With `--watch` the command stays running and deploys again whenever a file is
+saved: the pipeline, or a TypeScript, JavaScript, SQL or YAML file next to it or
+below, such as a helper it imports. An error is printed and the watch goes on.
 
 From a program:
 
@@ -512,6 +517,7 @@ without opening it.
 | `src/credentials.ts` | the Python-compatible shared credentials store |
 | `src/validate.ts` | client-side pipeline validation |
 | `src/cli.ts` | `compile`/`validate`/`deploy`/`diff`/`run`/`status`/... over TypeScript and IR files |
+| `src/watch.ts` | `deploy --watch`: what counts as a change, and deploying again |
 | `src/errors.ts` | `PipelineError`, `APIError` |
 | `src/code.ts` | TypeScript function serialization and generated wrapper scripts |
 | `src/device.ts` | device authorization and polling |
