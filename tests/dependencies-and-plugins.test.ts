@@ -19,11 +19,20 @@ describe("dependencies", () => {
     [{ pipeline: "a", state: "success" }, "must be one of"],
     [{ pipeline: "a", whenPaused: true }, "needs trigger"],
     [{ pipeline: "a", within: 1.5 }, "whole number of seconds"],
+    [{ pipeline: "a", trigger: true, within: 60 }, "no effect with trigger"],
     [{ pipeline: "" }, "a pipelineId or a Pipeline"],
     [7, "a pipelineId or a Pipeline"],
     [null, "a pipelineId or a Pipeline"],
   ])("%p is refused", (dependency, message) => {
     expect(() => new Pipeline("p", { dependsOn: [dependency as never] })).toThrow(message);
+  });
+
+  test.each([
+    [["orders", "orders"]],
+    [["orders", { pipeline: "orders", trigger: true }]],
+    [[{ pipeline: "orders" }, { pipeline: new Pipeline("Orders"), trigger: true }]],
+  ])("a pipeline named twice is refused: %j", (dependsOn) => {
+    expect(() => new Pipeline("Report", { dependsOn })).toThrow('depends on "orders" more than once');
   });
 });
 

@@ -320,14 +320,15 @@ returns one row about that run, and not its data.
 new Pipeline("Report", {
   dependsOn: [
     "customers",                              // its last run must have succeeded
-    { pipeline: "orders", trigger: true },    // and this one starts this pipeline
+    { pipeline: "orders", trigger: true },    // starts this pipeline, and does not hold it back
     { pipeline: "rates", within: 24 * 3600 }, // at most a day ago
   ],
   params: { region: "emea" },                 // the defaults of ${param.region}
 });
 ```
 
-A dependency is named by its `pipelineId`, or is the `Pipeline` itself. A server
+A dependency is named by its `pipelineId`, or is the `Pipeline` itself. Name each
+pipeline once: the server uses only one of several entries for it. A server
 before 0.32.0 finds it only by the id it gave it, which is in the pipeline's URL.
 `enabled: false` deploys a pipeline paused, and `client.enablePipeline("orders")`
 and `client.disablePipeline("orders")` change it later.
