@@ -15,6 +15,7 @@ import type { PipelineIR } from "./ir";
 import { diffIR } from "./ir";
 import { Pipeline } from "./pipeline";
 import { validatePipeline } from "./validate";
+import { watch } from "./watch";
 
 const argv = Bun.argv.slice(2);
 const command = argv.shift();
@@ -48,7 +49,7 @@ function jsonOrText(value: string): unknown {
 }
 
 function usage(): void {
-  console.error("Usage: brokoli compile|validate|deploy|diff|run|status|logs|cancel|retry|backfill|dry-run|auth ... [--workspace ID]");
+  console.error("Usage: brokoli compile|validate|deploy|diff|run|status|logs|cancel|retry|backfill|dry-run|auth ... [--workspace ID]\n       brokoli deploy FILE --watch   deploy again whenever a file is saved");
 }
 
 if (!command) {
@@ -103,6 +104,11 @@ try {
         echo: (line) => process.stdout.write(`${line}\n`),
       });
     }
+  } else if (command === "deploy" && argv.includes("--watch")) {
+    const file = argv.find((x) => !x.startsWith("-"));
+    if (!file) throw new Error("deploy --watch requires a file");
+    const again = [process.execPath, ...process.execArgv, Bun.main, ...Bun.argv.slice(2).filter((x) => x !== "--watch")];
+    await watch(file, () => Bun.spawn(again, { stdio: ["inherit", "inherit", "inherit"] }).exited);
   } else if (command === "compile" || command === "validate" || command === "deploy" || command === "diff") {
     const pipelines = await readPipelines(argv[0] || "pipeline.json");
     let valid = true;
