@@ -1,6 +1,9 @@
 import { PipelineError } from "./errors";
 
-/** Version of the server-side JS wrapper contract these generators target. */
+/**
+ * The oldest version of the server's JS wrapper that runs what this SDK writes.
+ * A later one runs it too: a wrapper that does not has another feature name.
+ */
 export const JS_WRAPPER_VERSION = 1;
 
 export type Row = Record<string, unknown>;

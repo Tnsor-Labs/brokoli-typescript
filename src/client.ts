@@ -392,9 +392,9 @@ export class Client {
         );
       }
     }
-    if (required.includes("code-typescript") && caps.codeJsWrapperVersion !== JS_WRAPPER_VERSION) {
+    if (required.includes("code-typescript") && (caps.codeJsWrapperVersion ?? 0) < JS_WRAPPER_VERSION) {
       throw new APIError(
-        `TypeScript code nodes require JS wrapper version ${JS_WRAPPER_VERSION}, but the server advertises ${caps.codeJsWrapperVersion ?? "none"}.`,
+        `TypeScript code nodes require JS wrapper version ${JS_WRAPPER_VERSION} or later, but the server advertises ${caps.codeJsWrapperVersion ?? "none"}.`,
         409,
         caps.raw,
       );
