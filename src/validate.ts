@@ -4,7 +4,7 @@ import Ajv2020 from "ajv/dist/2020";
 import pipelineSchema from "../schema/pipeline-ir-2.3.json";
 import taskInterfaceSchema from "../schema/task-interface-v1.json";
 import { MAPPABLE_SINKS, mappedSinkProblems, sourceFileProblems } from "./nodeRules";
-import type { IRNode } from "./ir";
+import { NODE_TYPES, type IRNode } from "./ir";
 import type { Pipeline } from "./pipeline";
 
 const platformReference = /\$\{(interval|env|param|secret|var|run)\.[^}]*\}/;
@@ -480,10 +480,12 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
 
   if (!data.nodes.some((n) => n.capabilities.includes("source"))) {
     const fed = new Set(data.edges.map((e) => e.to));
-    const starts = data.nodes.some((n) => ["code", "bash", "wait"].includes(n.type) && !fed.has(n.id));
-    warning("", "capabilities", starts
-      ? "Pipeline has no source node: servers up to v0.31 refuse it"
-      : "Pipeline has no source node: every node needs an input, so nothing can start it");
+    const first = data.nodes.filter((n) => !fed.has(n.id)).map((n) => n.type);
+    if (first.some((type) => ["code", "bash", "wait"].includes(type))) {
+      warning("", "capabilities", "Pipeline has no source node: servers up to v0.31 refuse it");
+    } else if (first.every((type) => NODE_TYPES.has(type))) { // another one is a plugin's, and the server knows its kind
+      warning("", "capabilities", "Pipeline has no source node: every node needs an input, so nothing can start it");
+    }
   }
   return { errors, warnings, valid: errors.length === 0 };
 }

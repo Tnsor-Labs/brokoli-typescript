@@ -403,17 +403,20 @@ function textParams(params: Record<string, unknown> = {}): Record<string, string
   );
 }
 
-const PLUGIN_CAPABILITIES: Record<"source" | "sink" | "transform", Capability[]> = {
+type PluginKind = "source" | "sink" | "transform" | "action";
+
+const PLUGIN_CAPABILITIES: Record<PluginKind, Capability[]> = {
   source: ["source", "dataset-output"],
   sink: ["sink"],
   transform: ["compute", "dataset-output"],
+  action: ["compute", "dataset-output"],
 };
 
 export type PluginOptions = {
   stream?: string;
   config?: Config;
   input?: NodeRef;
-  kind?: "source" | "sink" | "transform";
+  kind?: PluginKind;
   nodeKey?: string;
 };
 
@@ -1180,14 +1183,18 @@ export class Pipeline {
    * settings. The plugin must be installed on the server before the deploy.
    *
    * `kind` is as the plugin declares. Leave it out when `type` starts with
-   * `source_` or `sink_`, or is a transform.
+   * `source_` or `sink_`, or is a transform. An `action` does something, with
+   * or without an `input`, so a pipeline can start with one.
+   *
+   * A node type that uses saved connections gets the ones that `config` names
+   * in `conn_id` or in the list `connections`.
    */
   plugin(name: string, type: string, options: PluginOptions = {}): DatasetRef {
     if (!type) throw new PipelineError(`plugin(${JSON.stringify(name)}): type is the node type that the plugin declares`);
     if (NODE_TYPES.has(type)) throw new PipelineError(`plugin(${JSON.stringify(name)}): ${type} is a node type of Brokoli, not of a plugin`);
     const prefix = type.split("_")[0];
     const kind = options.kind ?? (prefix === "source" || prefix === "sink" ? prefix : "transform");
-    if (kind !== "transform" && !options.stream) throw new PipelineError(`plugin(${JSON.stringify(name)}): a ${kind} needs stream`);
+    if ((kind === "source" || kind === "sink") && !options.stream) throw new PipelineError(`plugin(${JSON.stringify(name)}): a ${kind} needs stream`);
     return this.register(type, name, buildConfig({ ...options.config, stream: options.stream }), options.input ? [options.input] : [], {
       nodeKey: options.nodeKey, kind: "dataset", capabilities: PLUGIN_CAPABILITIES[kind],
     });

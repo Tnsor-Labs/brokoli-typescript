@@ -342,6 +342,13 @@ const orders = pipeline.plugin("Orders", "source_acme", { stream: "orders", conf
 The type is the one that the plugin declares. The plugin must be installed on
 the server.
 
+A plugin may also do something instead of reading rows, such as starting a job.
+That is an `action`, and a pipeline can start with one:
+
+```ts
+pipeline.plugin("Refresh", "acme_refresh", { kind: "action", config: { conn_id: "acme" } });
+```
+
 ### Being told when something fails
 
 ```ts

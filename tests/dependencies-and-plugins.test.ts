@@ -43,6 +43,12 @@ describe("plugin nodes", () => {
     expect(validatePipeline(pipeline)).toMatchObject({ errors: [], warnings: [] });
   });
 
+  test("a pipeline can start with an action", () => {
+    const pipeline = new Pipeline("Refresh");
+    pipeline.plugin("Refresh", "acme_refresh", { kind: "action", config: { conn_id: "acme" } });
+    expect(validatePipeline(pipeline)).toMatchObject({ errors: [], warnings: [] });
+  });
+
   test.each([
     ["", {}, "that the plugin declares"],
     ["source_db", { stream: "s" }, "a node type of Brokoli"],
