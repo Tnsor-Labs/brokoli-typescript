@@ -189,3 +189,32 @@ test.each([
   const { valid, warnings } = validatePipeline(p);
   expect({ valid, fields: warnings.filter((w) => w.nodeName === "Out").map((w) => w.field) }).toEqual({ valid: true, fields: warned ? ["format"] : [] });
 });
+
+describe("the size of a part", () => {
+  const out = (options: Parameters<Pipeline["sinkFile"]>[2]) => {
+    const { p, rows } = withRows();
+    p.sinkFile("Out", rows, { path: "o.csv", ...options });
+    return p;
+  };
+  const about = (list: { field: string }[]) => list.filter((e) => e.field === "part_size_mb").length;
+
+  test("is in the document only when set", () => {
+    expect(out({ connId: "s3", partSizeMb: 64 }).toJSON().nodes[1].config.part_size_mb).toBe(64);
+    expect(out({ connId: "s3" }).toJSON().nodes[1].config).not.toHaveProperty("part_size_mb");
+  });
+
+  for (const [part, connId, errors, warnings] of [
+    [5, "s3", 0, 0],
+    [1024, "s3", 0, 0],
+    [64, undefined, 0, 1],
+    [4, "s3", 1, 0],
+    [1025, "s3", 1, 0],
+    [5.5, "s3", 1, 0],
+  ] as const) {
+    test(`${part} on ${connId ?? "the server's own disk"}`, () => {
+      const result = validatePipeline(out({ connId, partSizeMb: part }));
+      expect(about(result.errors)).toBe(errors);
+      expect(about(result.warnings)).toBe(warnings);
+    });
+  }
+});
