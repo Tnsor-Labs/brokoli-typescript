@@ -943,12 +943,17 @@ export class Pipeline {
   }
 
   /** With `map: { over: input, groupBy }` it writes one file per item, and
-   * `path` has to use the item's values: "reports/${item.region}.csv". */
-  /** With `format: "sql"` the file has INSERT statements: `table` is the table
+   * `path` has to use the item's values: "reports/${item.region}.csv".
+   *
+   * With `format: "sql"` the file has INSERT statements: `table` is the table
    * they insert into (the file's name when unset), `dialect` decides the
    * quoting ("postgres", "mysql", ...), `createTable` writes a CREATE TABLE
-   * first, and `batchSize` is how many rows go in one statement (100). */
-  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; table?: string; dialect?: string; createTable?: boolean; batchSize?: number; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
+   * first, and `batchSize` is how many rows go in one statement (100).
+   *
+   * A file on S3 or Azure goes up in parts, and those stores accept 10,000 and
+   * 50,000 of them. `partSizeMb` is the size of one, from 5 to 1024 MiB (16).
+   * A file of more than 156 GiB on S3, or 781 GiB on Azure, needs a larger one. */
+  sinkFile(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { path?: string; format?: string; compress?: string; connId?: string | Connection; table?: string; dialect?: string; createTable?: boolean; batchSize?: number; partSizeMb?: number; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_file", name, buildConfig({
       path: options.path || "",
       format: options.format || "csv",
@@ -958,6 +963,7 @@ export class Pipeline {
       dialect: options.dialect,
       create_table: options.createTable,
       batch_size: options.batchSize,
+      part_size_mb: options.partSizeMb,
       ...retryConfig(options),
       pool: options.pool,
     }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });

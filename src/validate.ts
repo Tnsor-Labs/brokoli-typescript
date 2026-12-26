@@ -282,6 +282,13 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
               if (key in c) warning(node.name, key, `${option} is only used with format "sql"`);
             }
           }
+          const part = c.part_size_mb;
+          if (typeof part === "number" && !(Number.isInteger(part) && part >= 5 && part <= 1024)) {
+            error(node.name, "part_size_mb", `partSizeMb is ${part}; it must be a whole number from 5 to 1024`);
+          }
+          if (part !== undefined && !c.conn_id) {
+            warning(node.name, "part_size_mb", "partSizeMb is only used with a connId of S3 or Azure");
+          }
         }
         break;
       case "call":
