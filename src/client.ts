@@ -14,6 +14,13 @@ import type { Pipeline } from "./pipeline";
 
 export const TERMINAL_RUN_STATUSES = new Set(["success", "succeeded", "failed", "cancelled", "canceled", "blocked"]);
 
+/** What the server finds wrong with a pipeline. It runs with warnings. */
+export type ServerValidation = {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+};
+
 export type Capabilities = {
   supportedIrVersions: string[];
   supportedExecutionFeatures?: string[];
@@ -430,11 +437,37 @@ export class Client {
     return matches[0];
   }
 
+  /** Have the server validate a pipeline, and save nothing. From 0.36.0 on,
+   * the server asks its plugins about their steps too. */
+  async validate(pipeline: Pipeline): Promise<ServerValidation> {
+    const answer = await this.request("/api/pipelines/validate", { method: "POST", body: JSON.stringify(pipeline.toJSON()) });
+    if (!Array.isArray(answer?.errors)) throw new APIError("Malformed answer to a validation", 200, answer);
+    return { valid: !answer.errors.length, errors: answer.errors, warnings: answer.warnings ?? [] };
+  }
+
+  /** Refuse a pipeline when a plugin says that its step cannot work. */
+  private async refuseWhatPluginsRefuse(pipeline: Pipeline): Promise<void> {
+    if ([...allNodes(pipeline.toJSON().nodes)].every((node) => NODE_TYPES.has(node.type))) return;
+    let found: ServerValidation;
+    try {
+      found = await this.validate(pipeline);
+    } catch (error) {
+      // No answer says nothing about the pipeline, and the deploy itself
+      // reports a server that does not work.
+      if (error instanceof APIError) return;
+      throw error;
+    }
+    if (!found.valid) throw new APIError(`Pipeline is not valid: ${found.errors.join("; ")}`, 400, found);
+  }
+
   /** Create-or-update by pipeline_id, after capability preflight. A server
    * that can do both in one request gets one, so two deploys at once cannot
-   * both create. On an older one the pipeline is looked up first. */
-  async deploy(pipeline: Pipeline): Promise<unknown> {
+   * both create. On an older one the pipeline is looked up first. The server
+   * validates a pipeline with a plugin's steps before, unless `validate` is
+   * false. */
+  async deploy(pipeline: Pipeline, options: { validate?: boolean } = {}): Promise<unknown> {
     const caps = await this.preflight(pipeline);
+    if (options.validate !== false) await this.refuseWhatPluginsRefuse(pipeline);
     const body = pipeline.toJSON();
     if (caps?.pipelineUpsert && body.pipeline_id) {
       return this.request(`/api/pipelines/by-pipeline-id/${encodeURIComponent(body.pipeline_id)}`, {

@@ -451,7 +451,11 @@ From the command line, `deploy` takes the file that exports the pipeline, and
 ```bash
 bunx brokoli deploy pipeline.ts --server http://localhost:8090
 bunx brokoli deploy pipeline.ts --server http://localhost:8090 --watch
+bunx brokoli validate pipeline.ts --server http://localhost:8090
 ```
+
+`validate` checks the file by itself. With `--server` the server validates it
+too, and nothing is saved.
 
 With `--watch` the command stays running and deploys again whenever a file is
 saved: the pipeline, or a TypeScript, JavaScript, SQL or YAML file next to it or
@@ -471,7 +475,13 @@ console.log(await run.wait());
 ```
 
 `deploy` refuses, before saving anything, a node type the server does
-not know or has disabled (its `/api/capabilities` reports both).
+not know or has disabled (its `/api/capabilities` reports both). A pipeline
+with steps of a plugin is validated by the server first. From 0.36.0 on, the
+server asks the plugin, which may know that a job does not exist or that an
+argument is wrong, and `deploy` throws what it says. `{ validate: false }` as
+the second argument, or `--skip-validation`, leaves that out.
+`await client.validate(pipeline)` returns the errors and warnings without
+deploying.
 
 ```ts
 await client.dryRun("orders");                                   // a preview: up to 10 rows per node, no run recorded
