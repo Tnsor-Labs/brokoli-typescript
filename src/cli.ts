@@ -49,7 +49,7 @@ function jsonOrText(value: string): unknown {
 }
 
 function usage(): void {
-  console.error("Usage: brokoli compile|validate|deploy|diff|run|status|logs|cancel|retry|backfill|dry-run|auth ... [--workspace ID]\n       brokoli deploy FILE --watch   deploy again whenever a file is saved");
+  console.error("Usage: brokoli compile|validate|deploy|diff|run|status|logs|cancel|retry|backfill|dry-run|auth ... [--workspace ID]\n       brokoli deploy FILE --watch   deploy again whenever a file is saved\n       brokoli validate FILE --server URL   have the server validate it too, and its plugins");
 }
 
 if (!command) {
@@ -57,6 +57,7 @@ if (!command) {
   process.exit(2);
 }
 
+const namesServer = argv.includes("--server");
 const server = flag("--server", process.env.BROKOLI_SERVER || "http://localhost:8080");
 const apiKey = flag("--api-key", process.env.BROKOLI_TOKEN);
 // --workspace beats BROKOLI_WORKSPACE; sent as X-Workspace-ID.
@@ -110,6 +111,8 @@ try {
     const again = [process.execPath, ...process.execArgv, Bun.main, ...Bun.argv.slice(2).filter((x) => x !== "--watch")];
     await watch(file, () => Bun.spawn(again, { stdio: ["inherit", "inherit", "inherit"] }).exited);
   } else if (command === "compile" || command === "validate" || command === "deploy" || command === "diff") {
+    const validate = !argv.includes("--skip-validation");
+    if (!validate) argv.splice(argv.indexOf("--skip-validation"), 1);
     const pipelines = await readPipelines(argv[0] || "pipeline.json");
     let valid = true;
     for (const pipeline of pipelines) {
@@ -123,8 +126,14 @@ try {
           console.error(`[${issue.severity}] ${issue.nodeName}: ${issue.message}`);
         }
         valid &&= result.valid;
+        if (result.valid && namesServer) {
+          const answer = await (await client()).validate(pipeline);
+          for (const message of answer.errors) console.error(`[error] ${message}`);
+          for (const message of answer.warnings) console.error(`[warning] ${message}`);
+          valid &&= answer.valid;
+        }
       } else if (command === "deploy") {
-        console.log(JSON.stringify(await (await client()).deploy(pipeline), null, 2));
+        console.log(JSON.stringify(await (await client()).deploy(pipeline, { validate }), null, 2));
       } else {
         const api = await client();
         const ir = pipeline.toJSON();
