@@ -431,6 +431,11 @@ pipeline.migrate("Follow orders", {
 
 These options need server 0.29.0.
 
+When several rows of the input have the same `keyColumns`, an upsert writes the
+last one. `dedupPolicy: "first"` takes the first instead, and `"fail"` stops the
+run before anything is written. It is an option of `sinkDb` too, and needs server
+0.34.2.
+
 Every node that reads or writes data takes `retries`, `retryBackoff`,
 `retryDelay` (milliseconds), `timeout` (seconds) and `pool`, which puts
 it in a named concurrency pool on the server (without it, the pool of

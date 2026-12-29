@@ -98,6 +98,27 @@ describe("validation mirrors the server", () => {
     }
   });
 
+  test("which row of a key an upsert writes", () => {
+    const upsert = { mode: "upsert", keyColumns: ["id"] };
+    for (const add of [
+      (p: Pipeline, o: object) => p.sinkDb("S", p.sourceFile("In", { path: "in.csv" }), { table: "t", connId: "c", ...o }),
+      (p: Pipeline, o: object) => p.migrate("M", { sourceConnId: "a", targetConnId: "b", query: "q", table: "t", ...o }),
+    ]) {
+      const checked = (options: object) => {
+        const p = new Pipeline("p", { pipelineId: "p" });
+        add(p, options);
+        const { errors, warnings } = validatePipeline(p);
+        return [p.toJSON().nodes.at(-1)?.config.dedup_policy, errors.map((e) => e.field), warnings.map((w) => w.field)];
+      };
+      expect(checked(upsert)).toEqual([undefined, [], []]);
+      for (const policy of ["latest", "first", "fail", "${param.policy}"]) {
+        expect(checked({ ...upsert, dedupPolicy: policy })).toEqual([policy, [], []]);
+      }
+      expect(checked({ ...upsert, dedupPolicy: "last" })).toEqual(["last", ["dedup_policy"], []]);
+      expect(checked({ dedupPolicy: "first" })).toEqual(["first", [], ["dedup_policy"]]);
+    }
+  });
+
   test("code: ${param} in a script and resource limits", () => {
     expect(errorsFor((p) => p.code("C", undefined, { script: 'const t = "${param.threshold}"' })).map((e) => e.field)).toContain("script");
     expect(errorsFor((p) => p.code("C", undefined, { script: "pass", maxMemoryMb: 0 })).map((e) => e.field)).toContain("max_memory_mb");

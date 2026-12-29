@@ -198,6 +198,14 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
     errors.push({ nodeName, field, message, severity: "error" });
   const warning = (nodeName: string, field: string, message: string) =>
     warnings.push({ nodeName, field, message, severity: "warning" });
+  const dedupPolicy = (nodeName: string, config: Record<string, unknown>) => {
+    const policy = config.dedup_policy;
+    if (!policy) return;
+    if (!isReference(policy) && !["latest", "first", "fail"].includes(String(policy))) {
+      error(nodeName, "dedup_policy", `dedupPolicy is ${JSON.stringify(policy)}; it must be latest, first or fail`);
+    }
+    if (config.mode !== "upsert") warning(nodeName, "dedup_policy", "dedupPolicy is only used with mode 'upsert'");
+  };
 
   if (!validateSchema(data)) {
     for (const issue of validateSchema.errors || []) {
@@ -299,6 +307,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         if (c.mode === "upsert" && !(Array.isArray(c.key_columns) && c.key_columns.length)) {
           error(node.name, "key_columns", "Upsert requires key_columns naming a unique index");
         }
+        dedupPolicy(node.name, c);
         break;
       case "transform":
         transformRuleProblems(c.rules).forEach((problem) => error(node.name, "rules", problem));
@@ -372,6 +381,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
         if (c.mode === "upsert" && !(Array.isArray(c.key_columns) && c.key_columns.length)) {
           error(node.name, "key_columns", "Migrate mode 'upsert' requires keyColumns");
         }
+        dedupPolicy(node.name, c);
         const hasKeys = Array.isArray(c.key_columns) && c.key_columns.length > 0;
         const softDelete = c.delete_policy === "soft_delete";
         const oneOf = (key: string, allowed: string[]) => {

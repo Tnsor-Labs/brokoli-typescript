@@ -68,6 +68,9 @@ export type BashOptions = RetryOptions & PoolOption & {
   nodeKey?: string;
 };
 
+/** Which row an upsert writes when several have the same key. */
+export type DedupPolicy = "latest" | "first" | "fail";
+
 /** A migrate partition: ranges of one column copied in parallel, each
  * retried on its own. Dates are RFC3339 strings or Date objects. */
 export type MigratePartition = {
@@ -975,8 +978,13 @@ export class Pipeline {
   /** `createTable` creates the table from the input's columns when it
    * does not exist; `tableEngine` sets the engine of a table created on
    * ClickHouse ("MergeTree" when unset). With `map` each item commits on its
-   * own, so it needs mode "upsert" and neither `createTable` nor `truncate`. */
-  sinkDb(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { table?: string; mode?: string; connId?: string | Connection; uri?: string; keyColumns?: string[]; truncate?: boolean; createTable?: boolean; tableEngine?: string; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
+   * own, so it needs mode "upsert" and neither `createTable` nor `truncate`.
+   *
+   * `dedupPolicy` says which row an "upsert" writes when several rows of the
+   * input have the same `keyColumns`: the "latest" (default), the "first", or
+   * "fail" to stop the run before anything is written. SQLite only knows
+   * "latest". It needs server 0.34.2. */
+  sinkDb(name: string, input?: NodeRef, options: RetryOptions & PoolOption & { table?: string; mode?: string; connId?: string | Connection; uri?: string; keyColumns?: string[]; truncate?: boolean; createTable?: boolean; tableEngine?: string; dedupPolicy?: DedupPolicy; nodeKey?: string; map?: NodeMap } = {}): NodeRef {
     return this.register("sink_db", name, buildConfig({
       table: options.table || "",
       mode: options.mode || "append",
@@ -987,6 +995,7 @@ export class Pipeline {
       ...retryConfig(options),
       create_table: options.createTable,
       table_engine: options.tableEngine,
+      dedup_policy: options.dedupPolicy,
       pool: options.pool,
     }), input ? [input] : [], { nodeKey: options.nodeKey, map: options.map });
   }
@@ -1028,6 +1037,8 @@ export class Pipeline {
    * target refuses to `<table>_rejects` and goes on.
    *
    * The options from `cursorColumn` on need server 0.29.0 or newer.
+   *
+   * `dedupPolicy` is for `mode` "upsert" and works as in `sinkDb`.
    */
   migrate(name: string, options: RetryOptions & PoolOption & {
     sourceUri?: string; targetUri?: string; query?: string; table?: string; mode?: string;
@@ -1036,6 +1047,7 @@ export class Pipeline {
     cursorColumn?: string; cursorNullPolicy?: "stop" | "warn"; driftPolicy?: "add" | "fail" | "ignore";
     deletePolicy?: "soft_delete"; routeRejects?: boolean;
     cdc?: boolean; sourceTable?: string; cdcMaxBatch?: number;
+    dedupPolicy?: DedupPolicy;
     nodeKey?: string;
   } = {}): DatasetRef {
     const partition = options.partition && buildConfig({
@@ -1065,6 +1077,7 @@ export class Pipeline {
       cdc: options.cdc,
       source_table: options.sourceTable,
       cdc_max_batch: options.cdcMaxBatch,
+      dedup_policy: options.dedupPolicy,
       ...retryConfig(options),
       partition,
       pool: options.pool,

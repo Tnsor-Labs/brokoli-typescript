@@ -14,6 +14,7 @@ export function build(): Pipeline {
     cursorNullPolicy: "stop",
     driftPolicy: "fail",
     routeRejects: true,
+    dedupPolicy: "latest",
   });
   pipeline.migrate("Follow customers", {
     sourceConnId: "crm",

@@ -56,6 +56,7 @@ export type {
   ApplyPipelinesOptions,
   BashOptions,
   ContractInput,
+  DedupPolicy,
   Duration,
   Hook,
   HookInput,
