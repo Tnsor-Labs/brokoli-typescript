@@ -63,6 +63,7 @@ export type {
   MapOptions,
   MigratePartition,
   NodeMap,
+  Overlap,
   PipelineOptions,
   PluginOptions,
   PoolOption,

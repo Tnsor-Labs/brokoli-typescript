@@ -423,6 +423,9 @@ export type PluginOptions = {
   nodeKey?: string;
 };
 
+const OVERLAPS = ["allow", "wait", "skip"] as const;
+export type Overlap = (typeof OVERLAPS)[number];
+
 export type PipelineOptions = {
   pipelineId?: string;
   description?: string;
@@ -431,6 +434,10 @@ export type PipelineOptions = {
   /** Replay missed schedule intervals after downtime (server v0.10.78+;
    * deploy preflight requires the data_intervals feature). */
   catchUp?: boolean;
+  /** What a new run does while another one of this pipeline has not ended:
+   * start as well (`allow`, the default), `wait` for it, or `skip`, in which
+   * case the new run is in the history as blocked. */
+  overlap?: Overlap;
   tags?: string[];
   /** Pipelines whose last run must have succeeded, or a rule for each. */
   dependsOn?: Array<PipelineReference | Dependency>;
@@ -450,6 +457,7 @@ export class Pipeline {
   readonly schedule: string;
   readonly scheduleTimezone: string;
   readonly catchUp: boolean;
+  readonly overlap: Overlap;
   readonly tags: string[];
   readonly dependsOn: string[];
   readonly dependencyRules: DependencyRule[];
@@ -486,6 +494,10 @@ export class Pipeline {
     this.schedule = options.schedule || "";
     this.scheduleTimezone = options.scheduleTimezone || "";
     this.catchUp = options.catchUp || false;
+    this.overlap = options.overlap ?? "allow";
+    if (!OVERLAPS.includes(this.overlap)) {
+      throw new PipelineError(`overlap must be one of ${OVERLAPS.join(", ")}, got ${JSON.stringify(this.overlap)}`);
+    }
     this.tags = options.tags ? [...options.tags] : [];
     const dependencies = compileDependencies(name, options.dependsOn ?? []);
     this.dependsOn = dependencies.ids;
@@ -1420,6 +1432,7 @@ export class Pipeline {
     if (Object.keys(this.params).length) ir.params = { ...this.params };
     if (this.scheduleTimezone) ir.schedule_timezone = this.scheduleTimezone;
     if (this.catchUp) ir.catchup = true;
+    if (this.overlap !== "allow") ir.overlap = this.overlap;
     if (this.sla) {
       const separator = this.sla.indexOf(" ");
       ir.sla_deadline = separator < 0 ? this.sla : this.sla.slice(0, separator);
