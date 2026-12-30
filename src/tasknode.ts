@@ -8,7 +8,7 @@
 import type { TaskBundle } from "./bundle";
 import { nodeBundle, sha256 } from "./bundle";
 import type { Helpers, OutputRows, Row, TaskOutput } from "./code";
-import { functionSource, helpersPreamble } from "./code";
+import { functionSource, helpersPreamble, REVIVE } from "./code";
 import { PipelineError } from "./errors";
 import { canonicalJSON, codePointCompare } from "./ir";
 import { NodeRef } from "./noderef";
@@ -143,18 +143,6 @@ const SYMBOL = "brokoli_task";
 /** What the server calls, after `params`, the helpers and the task itself.
  * `params` and `sleep` are what a code node has under these names. */
 const ENTRY = `
-const __brokoli_revive = (value) => {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(__brokoli_revive);
-  switch (value.$bptd) {
-    case "int64": return BigInt(value.value);
-    case "decimal": return value.value;
-    case "timestamp": return new Date(value.value);
-    case "bytes": return Uint8Array.from(Buffer.from(value.value, "base64"));
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, __brokoli_revive(item)]));
-};
-
 const __brokoli_rows = (value) => {
   if (!Array.isArray(value?.columns) || !("rows" in value)) return value;
   const { columns, rows } = value;
@@ -211,6 +199,7 @@ export function taskBundle(name: string, fn: Function, declared: TaskInterface, 
     "const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));",
     `${helpersPreamble(helpers)}const __brokoli_task = (${functionSource(fn)});`,
     `const __brokoli_ports = ${JSON.stringify(ports)};`,
+    REVIVE,
     ENTRY,
   ].join("\n");
   return nodeBundle(

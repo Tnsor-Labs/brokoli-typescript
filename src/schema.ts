@@ -261,6 +261,19 @@ function expressionType(expr: Record<string, unknown>, input: DatasetSchema, out
   }
 }
 
+/** A value as the server reads it. JSON has no dates or bytes, and rounds a
+ * whole number past 2^53, so these travel as an object with their kind. */
+export function typedValue(value: unknown): unknown {
+  if (typeof value === "bigint") return { $bptd: "int64", value: String(value) };
+  if (value instanceof Date) return { $bptd: "timestamp", value: value.toISOString() };
+  if (value instanceof Uint8Array) return { $bptd: "bytes", value: Buffer.from(value).toString("base64") };
+  if (Array.isArray(value)) return value.map(typedValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typedValue(item)]));
+  }
+  return value;
+}
+
 function buildParameter(type: BptdType, opts: { default?: unknown; required?: boolean; description?: string; sensitive?: boolean } = {}): ParameterDeclaration {
   const declaration: ParameterDeclaration = { type };
   if (opts.default !== undefined) {

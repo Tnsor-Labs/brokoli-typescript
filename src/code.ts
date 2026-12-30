@@ -9,7 +9,10 @@ export const JS_WRAPPER_VERSION = 1;
 export type Row = Record<string, unknown>;
 export type OutputRows = Row[] | Iterable<Row> | AsyncIterable<Row>;
 export type TaskOutput = { columns: string[]; rows: OutputRows };
-export type TaskFunction = (rows: Row[]) => TaskOutput | Promise<TaskOutput>;
+/** The parameters of a run, by name. An integer that a number cannot hold is a
+ * bigint, a timestamp is a Date, bytes are a Uint8Array and a decimal is text. */
+export type TaskParams = Record<string, unknown>;
+export type TaskFunction = (rows: Row[], params: TaskParams) => TaskOutput | Promise<TaskOutput>;
 export type SourceFunction = () => TaskOutput | Promise<TaskOutput>;
 export type SinkFunction = (rows: Row[]) => unknown | Promise<unknown>;
 export type RowPredicate = (row: Row) => boolean | Promise<boolean>;
@@ -116,8 +119,41 @@ export function helpersPreamble(helpers?: Helpers): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function taskScript(fn: TaskFunction, helpers?: Helpers): string {
-  return `${helpersPreamble(helpers)}output_data = await (${functionSource(fn)})(rows);`;
+/** Makes a parameter as the server sends it into a value of JavaScript. It uses
+ * nothing of Node.js, which a code node does not have. */
+export const REVIVE = `const __brokoli_revive = (value) => {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(__brokoli_revive);
+  switch (value.$bptd) {
+    case "int64": return BigInt(value.value);
+    case "decimal": return value.value;
+    case "timestamp": return new Date(value.value);
+    case "bytes": {
+      const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      const bytes = [];
+      let held = 0, bits = 0;
+      for (const digit of value.value.replace(/=+$/, "")) {
+        held = ((held << 6) | digits.indexOf(digit)) & 0xffff;
+        bits += 6;
+        if (bits >= 8) bytes.push((held >> (bits -= 8)) & 255);
+      }
+      return Uint8Array.from(bytes);
+    }
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, __brokoli_revive(item)]));
+};
+`;
+
+/** The script of a task. With `params` the function gets those of the run as its
+ * second argument. A server up to v0.36 does not have them for a script. */
+export function taskScript(fn: TaskFunction, helpers?: Helpers, params = false): string {
+  const call = `output_data = await (${functionSource(fn)})(rows`;
+  if (!params) return `${helpersPreamble(helpers)}${call});`;
+  const missing = JSON.stringify('This server does not give parameters to a TypeScript code step. Update it, or use node: "task" for this task');
+  const without = fn.length > 1 ? `throw new Error(${missing});` : `console.warn(${missing});`;
+  return `${REVIVE}if (typeof parameters === "undefined") ${without}
+const __brokoli_params = __brokoli_revive(typeof parameters === "undefined" ? {} : parameters);
+${helpersPreamble(helpers)}${call}, __brokoli_params);`;
 }
 
 export function sourceScript(fn: SourceFunction, helpers?: Helpers): string {

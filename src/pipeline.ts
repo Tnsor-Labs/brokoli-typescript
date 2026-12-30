@@ -25,6 +25,7 @@ import type {
   SinkFunction,
   SourceFunction,
   TaskFunction,
+  TaskParams,
   ValidateFunction,
 } from "./code";
 import type { Capability, CollectMode, Config, Edge, IRNode, PipelineIR } from "./ir";
@@ -33,7 +34,7 @@ import type { Dependency, DependencyRule, PipelineReference } from "./dependenci
 import { NODE_TYPES, NODE_TYPE_CAPABILITIES, irDigest, renderIR } from "./ir";
 import { PaginationStrategy } from "./pagination";
 import type { Connection } from "./resources";
-import { joinDatasetSchema, projectDatasetSchema } from "./schema";
+import { joinDatasetSchema, projectDatasetSchema, typedValue } from "./schema";
 import type { BptdType, DatasetSchema, ParameterDeclaration, TaskInterface, TaskPort } from "./schema";
 import { buildTaskInterface } from "./schema";
 import type { Expression } from "./expression";
@@ -246,7 +247,6 @@ export type TaskNodeOptions<O extends TaskOutputs | undefined = TaskOutputs | un
    * One with named inputs or outputs always is. */
   node?: "code" | "task";
 };
-type TaskParams = Record<string, unknown>;
 
 export type MapOptions = { columns?: string[]; nodeKey?: string; helpers?: Helpers };
 
@@ -556,7 +556,8 @@ export class Pipeline {
    * same name. A same-name/different-declaration collision across two
    * tasks is almost certainly two unrelated concepts sharing a name by
    * accident -- raise rather than silently keep whichever came first. */
-  private mergeParameter(name: string, declaration: ParameterDeclaration): void {
+  private mergeParameter(name: string, declared: ParameterDeclaration): void {
+    const declaration = declared.default === undefined ? declared : { ...declared, default: typedValue(declared.default) };
     const existing = this.parameters[name];
     if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(declaration)) {
       throw new PipelineError(
@@ -1383,7 +1384,9 @@ export class Pipeline {
     }
     if (options.inputs) throw new PipelineError(`Task ${JSON.stringify(name)}: inputs is for a task with named inputs; use input`);
     for (const [paramName, declaration] of Object.entries(options.parameters ?? {})) this.mergeParameter(paramName, declaration);
-    return this.register("code", name, { language: "typescript", script: taskScript(fn, options.helpers), ...common }, inputOrFn ? [inputOrFn as NodeRef] : [], {
+    // Another task may declare a parameter that this one reads.
+    const params = fn.length > 1 || Object.keys(options.parameters ?? {}).length > 0;
+    return this.register("code", name, { language: "typescript", script: taskScript(fn, options.helpers, params), ...common }, inputOrFn ? [inputOrFn as NodeRef] : [], {
       nodeKey: options.nodeKey,
       kind: "dataset",
       taskInterface: buildTaskInterface(options.input, options.output),

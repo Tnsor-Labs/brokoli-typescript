@@ -4,13 +4,13 @@ import { schema } from "../src/schema";
 
 type ContractResult = { output: unknown; emitted: unknown[]; emitColumns?: string[]; sleeps: number[] };
 
-async function execute(script: string, rows: Record<string, unknown>[]): Promise<ContractResult> {
+async function execute(script: string, rows: Record<string, unknown>[], parameters?: Record<string, unknown>, warn: (text: string) => void = () => {}): Promise<ContractResult> {
   const emitted: unknown[] = [];
   const sleeps: number[] = [];
   let emitColumns: string[] | undefined;
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor;
   const run = new AsyncFunction(
-    "rows", "columns", "config", "params", "emit", "begin_emit", "rowsStream", "console", "sleep",
+    "rows", "columns", "config", "params", "emit", "begin_emit", "rowsStream", "console", "sleep", "parameters",
     `let output_data; ${script}\nreturn output_data;`,
   );
   const output = await run(
@@ -21,11 +21,12 @@ async function execute(script: string, rows: Record<string, unknown>[]): Promise
     (row: unknown) => emitted.push(row),
     (columns?: string[]) => { emitColumns = columns; },
     async function* () { for (const row of rows) yield row; },
-    { log() {}, error() {} },
+    { log() {}, error() {}, warn },
     // Fake host bridge for the wrapper's `sleep(ms)` (contract.mjs): a
     // Promise<void> that resolves after `ms`, recorded rather than
     // actually awaited real-time so the sensor poll-loop test stays fast.
     (ms: number) => { sleeps.push(ms); return Promise.resolve(); },
+    parameters,
   );
   return { output, emitted, emitColumns, sleeps };
 }
@@ -35,6 +36,46 @@ describe("TypeScript code-node authoring", () => {
     const script = taskScript((rows) => ({ columns: ["id", "total"], rows: rows.map((row) => ({ id: row.id, total: Number(row.amt) * 2 })) }));
     const result = await execute(script, [{ id: 1, amt: "4" }]);
     expect(result.output).toEqual({ columns: ["id", "total"], rows: [{ id: 1, total: 8 }] });
+  });
+
+  test("a task gets the parameters of the run, with their types", async () => {
+    const bytes = new Uint8Array(256).map((_, i) => i);
+    const given = {
+      limit: 0.5,
+      big: { $bptd: "int64", value: "9007199254740993" },
+      price: { $bptd: "decimal", value: "1.50" },
+      day: { $bptd: "timestamp", value: "2026-01-02T00:00:00Z" },
+      all: { $bptd: "bytes", value: Buffer.from(bytes).toString("base64") },
+      ends: ["", "AQ==", "AQI=", "AQID"].map((value) => ({ $bptd: "bytes", value })),
+      deep: { list: [{ $bptd: "int64", value: "7" }], none: null },
+    };
+    const script = taskScript((_rows, params) => ({ columns: ["params"], rows: [{ params }] }), undefined, true);
+    const { output } = (await execute(script, [], given)) as any;
+    expect(output.rows[0].params).toEqual({
+      limit: 0.5, big: 9007199254740993n, price: "1.50", day: new Date("2026-01-02T00:00:00Z"), all: bytes,
+      ends: [[], [1], [1, 2], [1, 2, 3]].map((list) => Uint8Array.from(list)), deep: { list: [7n], none: null },
+    });
+  });
+
+  test("a server without parameters is not silently a run without them", async () => {
+    const reads = taskScript((_rows, params) => ({ columns: [], rows: [params] }), undefined, true);
+    await expect(execute(reads, [])).rejects.toThrow("does not give parameters to a TypeScript code step");
+    const warned: string[] = [];
+    await execute(taskScript((rows) => ({ columns: [], rows }), undefined, true), [], undefined, (text) => warned.push(text));
+    expect(warned).toHaveLength(1);
+  });
+
+  test("only a task that has to do with parameters gets them", () => {
+    const p = new Pipeline("p");
+    const script = (...args: any[]) => {
+      const ref = (p.task as any)("T", undefined, ...args);
+      return String(p.nodes.find((n) => n.id === ref.nodeId)!.config.script);
+    };
+    const plain = (rows: any) => ({ columns: [], rows });
+    expect(script(plain)).toBe(taskScript(plain));
+    expect(script(plain)).not.toContain("parameters");
+    expect(script(plain, { parameters: { limit: { type: schema.float64(), required: false, default: 1 } } })).toContain("parameters");
+    expect(script((rows: any, params: any) => ({ columns: [], rows: [params] }))).toContain("parameters");
   });
 
   test("filter and map use the streaming namespace", async () => {

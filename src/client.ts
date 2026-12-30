@@ -12,6 +12,7 @@ import type { IRNode, PipelineIR } from "./ir";
 import { NODE_TYPES, requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "./ir";
 import { loadToken } from "./credentials";
 import type { Pipeline } from "./pipeline";
+import { typedValue } from "./schema";
 
 export const TERMINAL_RUN_STATUSES = new Set(["success", "succeeded", "failed", "cancelled", "canceled", "blocked"]);
 
@@ -206,19 +207,6 @@ function* allNodes(nodes: IRNode[] | undefined): Generator<IRNode> {
     yield node;
     yield* allNodes(node.nodes);
   }
-}
-
-/** A value as the server reads it. JSON has no dates or bytes, and rounds a
- * whole number past 2^53, so these travel as an object with their kind. */
-function typedValue(value: unknown): unknown {
-  if (typeof value === "bigint") return { $bptd: "int64", value: String(value) };
-  if (value instanceof Date) return { $bptd: "timestamp", value: value.toISOString() };
-  if (value instanceof Uint8Array) return { $bptd: "bytes", value: Buffer.from(value).toString("base64") };
-  if (Array.isArray(value)) return value.map(typedValue);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typedValue(item)]));
-  }
-  return value;
 }
 
 export class Client {

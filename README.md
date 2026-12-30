@@ -148,6 +148,27 @@ real AST inspection, which this SDK's "no bytecode inspection" v1
 contract does not have, so it still surfaces as a remote
 `ReferenceError` inside the worker rather than a local error.
 
+### Parameters of a run
+
+A task declares the parameters that it reads and gets them as the second argument
+of its function, with their types:
+
+```ts
+import { parameter, Pipeline } from "@tnsor-labs/brokoli";
+
+pipeline.task("Large", payments, (rows, params) => ({
+  columns: ["id", "amount"],
+  rows: rows.filter((r) => Number(r.amount) > Number(params.limit)),
+}), { parameters: { limit: parameter.number({ default: 100 }) } });
+
+await client.run("payments", undefined, { limit: 250 });
+```
+
+A timestamp is a `Date`, bytes are a `Uint8Array`, a decimal is a string, and an
+integer that a number cannot hold exactly is a `bigint`. Servers up to v0.36 do
+not give parameters to a TypeScript `code` step, and the run says so. There, use
+`node: "task"` (see below), which has them on every server that runs task nodes.
+
 ### Several inputs and outputs
 
 A task may return more than one result. Name the outputs, and return an object
@@ -213,15 +234,7 @@ pipeline.task("Check", { count: parts.count, archive: parts.archive }, ({ count,
 
 Such a task is deployed as a `task` node rather than a `code` node: a bundle that
 runs in a process of its own. `node: "task"` does that for a task with one input
-and one output too, and needs only `task-runtime-v1` and `task-bundle-v2`. Its
-function gets the typed parameters of the run as its second argument:
-
-```ts
-pipeline.task("Large", payments, (rows, params) => rows.filter((r) => Number(r.amount) > Number(params.limit)), {
-  node: "task",
-  parameters: { limit: parameter.number({ default: 100 }) },
-});
-```
+and one output too, and needs only `task-runtime-v1` and `task-bundle-v2`.
 
 `deploy` uploads the bundle with the pipeline. A file that `compile` wrote has
 only the name of the bundle, so deploy the TypeScript file: a compiled one is

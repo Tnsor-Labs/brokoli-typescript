@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APIError, Client, output, parameter, Pipeline, schema } from "../../src";
-import type { DatasetRef, NodeRef } from "../../src";
+import type { DatasetRef, NodeRef, Row } from "../../src";
 
 /** Tasks that are deployed as `task` nodes, on the server of integration.test.ts. */
 const SERVER = process.env.BROKOLI_SERVER || "";
@@ -77,13 +77,28 @@ describe.if(!!SERVER)("task nodes on a server", () => {
     }, 60_000);
   }
 
-  test("parameters arrive with their types", async () => {
-    const declared = { price: parameter.number({ default: 1 }), day: { type: schema.timestamp(), required: true }, big: { type: schema.int64(), required: true } };
-    const fn = (_rows: unknown, { price, day, big }: any) => [{ price: price * 2, day: day.toISOString(), big: typeof big, exact: String(big) }];
-    const day = new Date("2026-01-02T03:04:05.678Z");
-    await run("parameters", (p, rows) => save(p, "parameters", p.task("Step", rows, fn, { node: "task", parameters: declared as any })), { price: 1.5, day, big: 2n ** 60n });
-    expect(saved("parameters")).toEqual([{ price: 3, day: day.toISOString(), big: "bigint", exact: String(2n ** 60n) }]);
-  });
+  for (const node of ["code", "task"] as const) {
+    test(`parameters arrive with their types in a ${node} node`, async () => {
+      const declared = {
+        price: parameter.number({ default: 1 }),
+        day: { type: schema.timestamp(), required: true },
+        big: { type: schema.int64(), required: true },
+        raw: { type: schema.bytes(), required: true },
+      };
+      const fn = (_rows: Row[], { price, day, big, raw }: any) => ({
+        columns: [],
+        rows: [{ price: price * 2, day: day.toISOString(), big: typeof big, exact: String(big), raw: [...raw].join() }],
+      });
+      const day = new Date("2026-01-02T03:04:05.678Z");
+      const given = { price: 1.5, day, big: 2n ** 60n, raw: new Uint8Array([0, 1, 254, 255]) };
+      const name = `parameters-${node}`;
+      const ran = run(name, (p, rows) => save(p, name, p.task("Step", rows, fn, { node: node as "task", parameters: declared as any })), given);
+      const failed = await ran.then(() => "", (error) => JSON.stringify(error.body));
+      if (node === "code" && failed.includes("does not give parameters")) return; // servers up to v0.36
+      expect(failed).toBe("");
+      expect(saved(name)).toEqual([{ price: 3, day: day.toISOString(), big: "bigint", exact: String(2n ** 60n), raw: "0,1,254,255" }]);
+    });
+  }
 
   test("a mapped task node runs once for each row", async () => {
     await run("mapped", (p, rows) => save(p, "mapped", p.task("One", undefined, (items) => [{ id: items[0]!.id, of: items.length }], { node: "task", map: { over: rows } })));
