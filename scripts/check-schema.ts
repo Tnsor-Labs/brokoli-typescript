@@ -1,10 +1,8 @@
 import { readFile } from "node:fs/promises";
 
 // The core commit the vendored schemas were copied from. The check fails
-// if a vendored file differs from that commit. Moved to afc8c52 to pick up
-// pipeline-ir-2.3.json (ADR-050 phase 2, groups); the 2.2 and
-// task-interface schemas are byte-identical to the previous pin.
-const CORE_COMMIT = "afc8c52c5223f794a50d4de30dd94e95873d5f61";
+// if a vendored file differs from that commit.
+const CORE_COMMIT = "e03b1e56e949b83ce434bd6b0310e244e65caaf4";
 const FILES = ["pipeline-ir-2.2.json", "pipeline-ir-2.3.json", "task-interface-v1.json"];
 
 const raw = (ref: string, file: string) =>

@@ -6,6 +6,7 @@ export function build(): Pipeline {
     schedule: "0 * * * *",
     scheduleTimezone: "Africa/Maputo",
     catchUp: true,
+    overlap: "wait",
     sla: "07:30 Africa/Maputo",
     dependsOn: ["upstream-etl"],
     tags: ["intervals"],

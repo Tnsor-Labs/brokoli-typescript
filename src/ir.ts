@@ -75,6 +75,8 @@ export type PipelineIR = {
   depends_on: string[];
   schedule_timezone?: string;
   catchup?: boolean;
+  /** Absent for `allow`, the default. */
+  overlap?: "wait" | "skip";
   sla_deadline?: string;
   sla_timezone?: string;
   hooks?: Record<string, unknown>;
@@ -191,7 +193,7 @@ function render(value: unknown, level: number): string | undefined {
 }
 
 /** Normalize IR per the spec: drop server fields, fill defaults, drop
- * empty webhook_url / default schedule_timezone, blank webhook_token,
+ * empty webhook_url / default schedule_timezone and overlap, blank webhook_token,
  * strip node positions, fill and sort capabilities, sort nodes/tags/
  * depends_on by code point. Operates on a deep copy. */
 export function normalizeIR(input: PipelineIR): PipelineIR {
@@ -208,6 +210,7 @@ export function normalizeIR(input: PipelineIR): PipelineIR {
   if (ir.schedule_timezone === undefined || ir.schedule_timezone === null || ir.schedule_timezone === "" || ir.schedule_timezone === "UTC") {
     delete ir.schedule_timezone;
   }
+  if (!ir.overlap || (ir.overlap as string) === "allow") delete ir.overlap;
   if ("webhook_token" in ir) ir.webhook_token = "";
 
   // Normalize a node, recursing into a group's inner subgraph (ADR-050
@@ -306,6 +309,8 @@ export const RUNTIME_EXISTENCE_FEATURES: readonly string[] = [
   "pipeline-generators",
   // A server without it does not know the node type.
   "call",
+  // A server without it would let the runs overlap.
+  "run-overlap",
 ];
 
 /** The execution features a compiled pipeline depends on — must match
@@ -385,6 +390,7 @@ export function requiredExecutionFeatures(ir: PipelineIR): string[] {
 
   scan(ir.nodes, ir.edges);
   if (ir.catchup) features.add("data_intervals");
+  if (ir.overlap) features.add("run-overlap");
   // ADR-032 rollout step 3: a pipeline-level "parameters" declaration
   // needs the same gate as a node's own "interface" field above.
   if (ir.parameters && Object.keys(ir.parameters).length) {
