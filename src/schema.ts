@@ -60,10 +60,16 @@ export type DatasetSchema = {
   additional_columns: "closed" | "open" | "unknown";
 };
 
+/** An input or an output of a task: rows, one value, or a file. */
+export type TaskPort = {
+  value: { kind: "dataset" | "scalar" | "artifact"; row?: BptdType; type?: BptdType };
+  cardinality?: "optional";
+};
+
 export type TaskInterface = {
   contract: "brokoli.task-interface/v1";
-  inputs: { input: { value: { kind: "dataset"; row: BptdType | { kind: "unknown" } } } };
-  outputs: { result: { value: { kind: "dataset"; row: BptdType | { kind: "unknown" } } } };
+  inputs: Record<string, TaskPort>;
+  outputs: Record<string, TaskPort>;
 };
 
 function isBareType(spec: RecordFieldSpec): spec is BptdType {

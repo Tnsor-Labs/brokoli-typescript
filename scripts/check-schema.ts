@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 // The core commit the vendored schemas were copied from. The check fails
 // if a vendored file differs from that commit.
-const CORE_COMMIT = "e03b1e56e949b83ce434bd6b0310e244e65caaf4";
+const CORE_COMMIT = "20c4f9a0b05ec99d06d90e7f8177e506f2fcf24f";
 const FILES = ["pipeline-ir-2.2.json", "pipeline-ir-2.3.json", "task-interface-v1.json"];
 
 const raw = (ref: string, file: string) =>

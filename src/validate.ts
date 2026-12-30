@@ -491,7 +491,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationResult {
   if (!data.nodes.some((n) => n.capabilities.includes("source"))) {
     const fed = new Set(data.edges.map((e) => e.to));
     const first = data.nodes.filter((n) => !fed.has(n.id)).map((n) => n.type);
-    if (first.some((type) => ["code", "bash", "wait"].includes(type))) {
+    if (first.some((type) => ["code", "task", "bash", "wait"].includes(type))) {
       warning("", "capabilities", "Pipeline has no source node: servers up to v0.31 refuse it");
     } else if (first.every((type) => NODE_TYPES.has(type))) { // another one is a plugin's, and the server knows its kind
       warning("", "capabilities", "Pipeline has no source node: every node needs an input, so nothing can start it");

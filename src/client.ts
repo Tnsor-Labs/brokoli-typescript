@@ -6,6 +6,7 @@
  */
 
 import { APIError } from "./errors";
+import { BUNDLE_FORMAT } from "./bundle";
 import { JS_WRAPPER_VERSION } from "./code";
 import type { IRNode, PipelineIR } from "./ir";
 import { NODE_TYPES, requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "./ir";
@@ -460,6 +461,31 @@ export class Client {
     if (!found.valid) throw new APIError(`Pipeline is not valid: ${found.errors.join("; ")}`, 400, found);
   }
 
+  /** Upload the bundles of the pipeline's tasks. A compiled file names its
+   * bundles and does not have them, so the server must have them already. */
+  private async sendBundles(pipeline: Pipeline, ir: PipelineIR): Promise<void> {
+    const bundles = pipeline.bundles ?? []; // an older copy of this package makes a pipeline without them
+    for (const { digest, archive } of bundles) { // the same bytes again are no error
+      await this.request(`/api/task-bundles-v2/${digest}`, { method: "POST", headers: { "content-type": "application/gzip" }, body: archive });
+    }
+    const sent = new Set(bundles.map(({ digest }) => digest));
+    for (const { name, config } of allNodes(ir.nodes)) {
+      const { digest, format } = (config.task_bundle ?? {}) as { digest?: string; format?: string };
+      if (!digest || format !== BUNDLE_FORMAT || sent.has(digest)) continue;
+      sent.add(digest);
+      try {
+        await this.request(`/api/task-bundles-v2/${digest}`);
+      } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 404) throw error;
+        throw new APIError(
+          `The server does not have the code of the task ${JSON.stringify(name)}, which is not in a compiled file. Deploy the TypeScript file of the pipeline`,
+          404,
+          error.body,
+        );
+      }
+    }
+  }
+
   /** Create-or-update by pipeline_id, after capability preflight. A server
    * that can do both in one request gets one, so two deploys at once cannot
    * both create. On an older one the pipeline is looked up first. The server
@@ -469,6 +495,7 @@ export class Client {
     const caps = await this.preflight(pipeline);
     if (options.validate !== false) await this.refuseWhatPluginsRefuse(pipeline);
     const body = pipeline.toJSON();
+    await this.sendBundles(pipeline, body); // before the pipeline, which names them
     if (caps?.pipelineUpsert && body.pipeline_id) {
       return this.request(`/api/pipelines/by-pipeline-id/${encodeURIComponent(body.pipeline_id)}`, {
         method: "PUT",

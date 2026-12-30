@@ -2,15 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "../src";
 import { requiredExecutionFeatures, RUNTIME_EXISTENCE_FEATURES } from "../src/ir";
 
-// ADR-033's "task" node type and ADR-032's named edge ports. Neither is
-// emitted by this SDK's authoring API yet -- p.task() compiles to a
-// `code` node with language "typescript", a decorator-style node that
-// has nothing to do with the ADR-033 runtime. These gates therefore
-// exist for IR that was hand-assembled or round-tripped through the
-// server, and they go live unchanged when the authoring API lands.
-//
-// The IR is built literally rather than through Pipeline for exactly
-// that reason: no builder call can produce these shapes today.
+// ADR-033's "task" node type and ADR-032's named edge ports. The IR is built
+// literally: it may also come from a file or from a server, with shapes that
+// this SDK does not make.
 function ir(overrides: Record<string, unknown>) {
   return {
     name: "t",
