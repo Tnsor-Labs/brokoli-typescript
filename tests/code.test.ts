@@ -193,3 +193,14 @@ describe("TypeScript code-node authoring", () => {
     await expect(new Client("http://legacy", { fetch: fetcher }).preflight(p)).rejects.toThrow(/requires IR 2\.2/);
   });
 });
+
+test("a task and a source may return rows without their columns", () => {
+  // tsc checks the types of these, and the integration tests run them.
+  const p = new Pipeline("Rows", { pipelineId: "rows" });
+  const made = p.source("Made", () => [{ id: 1 }]);
+  const list = p.task("List", made, (rows) => rows.map((row) => ({ id: row.id, twice: Number(row.id) * 2 })));
+  p.task("Generator", list, async (rows) => (function* () { yield* rows; })());
+  // @ts-expect-error a list of numbers is not rows
+  p.task("Numbers", list, (rows) => rows.map((row) => Number(row.id)));
+  expect(p.nodes.map((node) => node.type)).toEqual(["code", "code", "code", "code"]);
+});

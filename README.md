@@ -35,11 +35,13 @@ function is serialized into the JS wrapper's fixed namespace; v1 does
 not package closure captures or imports:
 
 ```ts
-const shaped = pipeline.task("Shape", raw, (rows) => ({
-  columns: ["id", "total"],
-  rows: rows.map((row) => ({ id: row.id, total: Number(row.amt) * 2 })),
-}));
+const shaped = pipeline.task("Shape", raw, (rows) =>
+  rows.map((row) => ({ id: row.id, total: Number(row.amt) * 2 })));
 ```
+
+A task returns a list of rows, or a generator of them. To choose the columns
+and their order, return `{ columns: ["id", "total"], rows }`. A server up to
+v0.36 needs the columns.
 
 `source`, `sink`, `filter`, `map`, `validate`, and `sensor` provide the
 Python decorator-equivalent surface as ordinary higher-order methods.

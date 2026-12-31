@@ -26,6 +26,7 @@ export type {
   SourceFunction,
   TaskFunction,
   TaskOutput,
+  TaskRows,
   ValidateFunction,
   ValidateResult,
 } from "./code";
@@ -74,7 +75,7 @@ export type {
 } from "./pipeline";
 export type { Dependency, PipelineReference } from "./dependencies";
 export { OutputRef, output } from "./tasknode";
-export type { FileInfo, InputOf, NamedResult, OutputPort, OutputRefs, TaskOutputs, TaskRows } from "./tasknode";
+export type { FileInfo, InputOf, NamedResult, OutputPort, OutputRefs, TaskOutputs } from "./tasknode";
 export type { TaskBundle } from "./bundle";
 export { pipe } from "./pipe";
 export { bool, maybe, num, str } from "./cast";
