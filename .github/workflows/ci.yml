@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -26,3 +29,37 @@ jobs:
         env:
           BROKOLI_PYTHON: python3
           PYTHONPATH: ${{ github.workspace }}/brokoli-sdk
+
+  # The unit tests run a script without the server that runs it for a user. These
+  # deploy and run pipelines on a real one: an older release, and a
+  # commit of core that has everything the SDK can ask for.
+  server:
+    name: Server ${{ matrix.core.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        core:
+          - { name: v0.31.0, ref: v0.31.0 }
+          - { name: next, ref: 99770bd8986d3393dd8c4b4879c45c941bc5c13c }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Tnsor-Labs/brokoli
+          ref: ${{ matrix.core.ref }}
+          path: brokoli-core
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: brokoli-core/go.sum
+      - name: Build the server
+        working-directory: brokoli-core
+        run: go build -o "$RUNNER_TEMP/brokoli" .
+      - run: bun install --frozen-lockfile
+      - name: Test against the server
+        env:
+          BROKOLI_SERVER: http://127.0.0.1:8080
+          BROKOLI_TOKEN: ci
+        run: scripts/test-server.sh "$RUNNER_TEMP/brokoli"

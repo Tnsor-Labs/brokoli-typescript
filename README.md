@@ -685,6 +685,13 @@ BROKOLI_SERVER=http://localhost:8090 \
 BROKOLI_USERNAME=admin BROKOLI_PASSWORD=... bun test tests/integration
 ```
 
+CI runs it against an older server, v0.31.0, and against a commit of
+core that has every feature. To do the same with a server that you built:
+
+```sh
+BROKOLI_SERVER=http://127.0.0.1:8090 BROKOLI_TOKEN=test scripts/test-server.sh ./brokoli
+```
+
 Every pipeline it deploys carries a unique `ts-itest-*` id and is
 deleted afterwards. Credentials also resolve from `BROKOLI_TOKEN` or
 the shared credentials file when username/password are not set.
