@@ -41,7 +41,7 @@ jobs:
       matrix:
         core:
           - { name: v0.31.0, ref: v0.31.0 }
-          - { name: next, ref: d13a2b3ed5fd19cce1e9a3a507c0b8b3229b17e5 }
+          - { name: v0.37.0, ref: v0.37.0 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
