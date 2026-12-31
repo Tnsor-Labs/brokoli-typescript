@@ -49,6 +49,7 @@ describe.if(!!SERVER)("task nodes on a server", () => {
     const [header, ...lines] = readFileSync(join(dir, `${name}.csv`), "utf8").trimEnd().split("\n").map(cells);
     return lines.map((line) => Object.fromEntries(header!.map((column, i) => [column, line[i]])));
   };
+  const header = (name: string) => readFileSync(join(dir, `${name}.csv`), "utf8").split("\n")[0];
   const saved = (name: string) => JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) ?? []; // older servers write null
 
   const FACTOR = 2;
@@ -61,19 +62,28 @@ describe.if(!!SERVER)("task nodes on a server", () => {
     "a generator": (rows) => ({ columns: ["id"], rows: (function* () { yield* rows; })() }),
     "an async generator": async (rows) => ({ columns: ["id"], rows: (async function* () { yield* rows; })() }),
     "no rows": () => ({ columns: ["id"], rows: [] }),
+    "a list": (rows) => rows.map(twice),
+    "a list whose rows differ": (rows) => rows.map((row, i) => (i ? { late: i, ...row } : { id: row.id })),
+    "a generator without columns": (rows) => (function* () { yield* rows; })(),
+    "an empty list": () => [],
     "values": () => ({ columns: ["bytes", "nested"], rows: [{ bytes: new Uint8Array([1, 2, 255]), nested: { a: [1, null] } }] }),
   };
   for (const [name, fn] of Object.entries(same)) {
     test(`the same rows as either node: ${name}`, async () => {
       const slug = name.replaceAll(" ", "-");
+      const list = /list|without columns/.test(name);
       for (const node of ["code", "task"] as const) {
-        await run(`${slug}-${node}`, (p, rows) => {
+        const ran = run(`${slug}-${node}`, (p, rows) => {
           table(p, `${slug}-${node}`, p.task("Step", rows, fn, { node: node as "task", helpers }));
           expect(p.nodes[1]!.type).toBe(node);
         });
+        const failed = await ran.then(() => "", (error) => JSON.stringify(error.body ?? String(error)));
+        if (list && node === "code" && failed.includes("output_data.rows must be")) return; // servers up to v0.36
+        expect(failed).toBe("");
       }
+      if (list) expect(header(`${slug}-task`)).toEqual(header(`${slug}-code`));
       expect(tabled(`${slug}-task`)).toEqual(tabled(`${slug}-code`));
-      expect(tabled(`${slug}-task`)).toHaveLength({ "no rows": 0, values: 1 }[name] ?? 3);
+      expect(tabled(`${slug}-task`)).toHaveLength({ "no rows": 0, "an empty list": 0, values: 1 }[name] ?? 3);
     }, 60_000);
   }
 

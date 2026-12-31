@@ -7,7 +7,7 @@
 
 import type { TaskBundle } from "./bundle";
 import { nodeBundle, sha256 } from "./bundle";
-import type { Helpers, OutputRows, Row, TaskOutput } from "./code";
+import type { Helpers, Row, TaskRows } from "./code";
 import { functionSource, helpersPreamble, REVIVE } from "./code";
 import { PipelineError } from "./errors";
 import { canonicalJSON, codePointCompare } from "./ir";
@@ -17,9 +17,6 @@ import type { BptdType, TaskInterface, TaskPort } from "./schema";
 /** The ports of a step that names none (ADR-032 section 6). */
 export const INPUT = "input";
 export const RESULT = "result";
-
-/** Rows, as a list or an iterable, or with the columns to keep. */
-export type TaskRows = TaskOutput | OutputRows;
 
 /** Where a file is that a task returned. */
 export type FileInfo = { uri: string; media_type: string; size_bytes: number; checksum: string };

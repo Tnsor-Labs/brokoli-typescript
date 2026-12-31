@@ -26,6 +26,7 @@ import type {
   SourceFunction,
   TaskFunction,
   TaskParams,
+  TaskRows,
   ValidateFunction,
 } from "./code";
 import type { Capability, CollectMode, Config, Edge, IRNode, PipelineIR } from "./ir";
@@ -42,7 +43,7 @@ import { BUNDLE_FORMAT } from "./bundle";
 import type { TaskBundle } from "./bundle";
 import { NodeRef } from "./noderef";
 import { INPUT, OutputRef, RESULT, taskBundle, taskInterface } from "./tasknode";
-import type { InputOf, NamedResult, OutputRefs, TaskOutputs, TaskRows } from "./tasknode";
+import type { InputOf, NamedResult, OutputRefs, TaskOutputs } from "./tasknode";
 
 /** The engine's generic per-node retry and timeout knobs. `retryDelay`
  * is in milliseconds and `timeout` in seconds, as the editor labels them. */

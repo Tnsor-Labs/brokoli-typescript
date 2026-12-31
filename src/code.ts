@@ -9,11 +9,15 @@ export const JS_WRAPPER_VERSION = 1;
 export type Row = Record<string, unknown>;
 export type OutputRows = Row[] | Iterable<Row> | AsyncIterable<Row>;
 export type TaskOutput = { columns: string[]; rows: OutputRows };
+/** What a task returns: rows, as a list or an iterable, or with the columns to
+ * keep. A task that runs as a code node needs a server from v0.37 on to return
+ * them without the columns. */
+export type TaskRows = TaskOutput | OutputRows;
 /** The parameters of a run, by name. An integer that a number cannot hold is a
  * bigint, a timestamp is a Date, bytes are a Uint8Array and a decimal is text. */
 export type TaskParams = Record<string, unknown>;
-export type TaskFunction = (rows: Row[], params: TaskParams) => TaskOutput | Promise<TaskOutput>;
-export type SourceFunction = () => TaskOutput | Promise<TaskOutput>;
+export type TaskFunction = (rows: Row[], params: TaskParams) => TaskRows | Promise<TaskRows>;
+export type SourceFunction = () => TaskRows | Promise<TaskRows>;
 export type SinkFunction = (rows: Row[]) => unknown | Promise<unknown>;
 export type RowPredicate = (row: Row) => boolean | Promise<boolean>;
 export type RowMapper = (row: Row) => Row | Promise<Row>;
