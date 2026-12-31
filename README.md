@@ -148,6 +148,98 @@ real AST inspection, which this SDK's "no bytecode inspection" v1
 contract does not have, so it still surfaces as a remote
 `ReferenceError` inside the worker rather than a local error.
 
+### Parameters of a run
+
+A task declares the parameters that it reads and gets them as the second argument
+of its function, with their types:
+
+```ts
+import { parameter, Pipeline } from "@tnsor-labs/brokoli";
+
+pipeline.task("Large", payments, (rows, params) => ({
+  columns: ["id", "amount"],
+  rows: rows.filter((r) => Number(r.amount) > Number(params.limit)),
+}), { parameters: { limit: parameter.number({ default: 100 }) } });
+
+await client.run("payments", undefined, { limit: 250 });
+```
+
+A timestamp is a `Date`, bytes are a `Uint8Array`, a decimal is a string, and an
+integer that a number cannot hold exactly is a `bigint`. Servers up to v0.36 do
+not give parameters to a TypeScript `code` step, and the run says so. There, use
+`node: "task"` (see below), which has them on every server that runs task nodes.
+
+### Several inputs and outputs
+
+A task may return more than one result. Name the outputs, and return an object
+with a value for each. Every output is then a step of its own to connect. A task
+that needs the rows of several steps takes them as an object, and its function
+gets the rows under the same names:
+
+```ts
+import { Pipeline } from "@tnsor-labs/brokoli";
+
+const pipeline = new Pipeline("Payments");
+const payments = pipeline.sourceDb("Payments", { query: "SELECT * FROM payments", connId: "shop" });
+
+const { orders, refunds } = pipeline.task("Split", payments, (rows) => ({
+  orders: rows.filter((r) => Number(r.amount) >= 0),
+  refunds: rows.filter((r) => Number(r.amount) < 0),
+}), { outputs: ["orders", "refunds"] });
+
+const report = pipeline.task("Report", { paid: orders, returned: refunds }, ({ paid, returned }) => [
+  { paid: paid.length, returned: returned.length },
+]);
+
+pipeline.sinkDb("Refunds", refunds, { connId: "warehouse", table: "refunds" });
+pipeline.sinkDb("Report table", report, { connId: "warehouse", table: "daily_report" });
+```
+
+`outputs` may also say what each one is. The types of your function follow from
+it, and the server checks what the task returns. A run fails with the name of the
+output and of the field that is wrong:
+
+```ts
+import { output, schema } from "@tnsor-labs/brokoli";
+
+const Order = schema.record({ id: schema.int64(), amount: schema.float64() });
+const parts = pipeline.task("Read", payments, read, {
+  outputs: {
+    orders: output.rows(Order),
+    rejected: output.rows(undefined, { optional: true }),
+    archive: output.file(),
+    count: output.value(schema.int64()),
+  },
+});
+pipeline.task("Check", { count: parts.count, archive: parts.archive }, ({ count, archive }) => [
+  { count, size: archive.size_bytes },
+]);
+```
+
+| Output | The task returns | The next task gets |
+| --- | --- | --- |
+| `output.rows(schema?)` | An array of rows, an iterable or async iterable of them, or `{ columns, rows }` to keep only some columns | An array of rows |
+| `output.file()` | A string or a `Uint8Array` | Where the file is: `uri`, `media_type`, `size_bytes` and `checksum` |
+| `output.value(type)` | One value | The value |
+
+- The task has to return every output. It may leave out an `optional` one, or
+  return `null` for it: the next task then gets no rows, or `null` for a value or
+  a file.
+- Values and files go into other tasks. A step such as a sink takes rows only.
+- `inputs` takes a schema for the rows of each input, as `input` does for a task
+  with one.
+- A mapped task, and a task in a `group`, has one result.
+- It needs a server that advertises the `task-ports-v1` execution feature. A
+  deploy to an older one is refused.
+
+Such a task is deployed as a `task` node rather than a `code` node: a bundle that
+runs in a process of its own. `node: "task"` does that for a task with one input
+and one output too, and needs only `task-runtime-v1` and `task-bundle-v2`.
+
+`deploy` uploads the bundle with the pipeline. A file that `compile` wrote has
+only the name of the bundle, so deploy the TypeScript file: a compiled one is
+refused when the server does not have the code yet.
+
 ### Reading the newest file, and moving it aside
 
 `pick: "newest"` makes the file name in `path` a pattern and reads the most
@@ -543,6 +635,9 @@ without opening it.
 | `src/watch.ts` | `deploy --watch`: what counts as a change, and deploying again |
 | `src/errors.ts` | `PipelineError`, `APIError` |
 | `src/code.ts` | TypeScript function serialization and generated wrapper scripts |
+| `src/tasknode.ts` | tasks with named inputs and outputs: `output`, their types, interface and entry module |
+| `src/bundle.ts` | the archive that holds the code of a `task` node |
+| `src/noderef.ts` | `NodeRef`, a step to connect |
 | `src/device.ts` | device authorization and polling |
 | `src/testing.ts` | graph assertions, run snapshots, watch, live harness |
 | `schema/pipeline-ir-2.3.json`, `schema/task-interface-v1.json` | canonical IR schemas copied from core v0.18.12, used before semantic validation; `bun run check:schema` fails if they differ from that commit and warns if core has moved on |

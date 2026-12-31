@@ -60,10 +60,16 @@ export type DatasetSchema = {
   additional_columns: "closed" | "open" | "unknown";
 };
 
+/** An input or an output of a task: rows, one value, or a file. */
+export type TaskPort = {
+  value: { kind: "dataset" | "scalar" | "artifact"; row?: BptdType; type?: BptdType };
+  cardinality?: "optional";
+};
+
 export type TaskInterface = {
   contract: "brokoli.task-interface/v1";
-  inputs: { input: { value: { kind: "dataset"; row: BptdType | { kind: "unknown" } } } };
-  outputs: { result: { value: { kind: "dataset"; row: BptdType | { kind: "unknown" } } } };
+  inputs: Record<string, TaskPort>;
+  outputs: Record<string, TaskPort>;
 };
 
 function isBareType(spec: RecordFieldSpec): spec is BptdType {
@@ -253,6 +259,19 @@ function expressionType(expr: Record<string, unknown>, input: DatasetSchema, out
     }
     default: return unknown;
   }
+}
+
+/** A value as the server reads it. JSON has no dates or bytes, and rounds a
+ * whole number past 2^53, so these travel as an object with their kind. */
+export function typedValue(value: unknown): unknown {
+  if (typeof value === "bigint") return { $bptd: "int64", value: String(value) };
+  if (value instanceof Date) return { $bptd: "timestamp", value: value.toISOString() };
+  if (value instanceof Uint8Array) return { $bptd: "bytes", value: Buffer.from(value).toString("base64") };
+  if (Array.isArray(value)) return value.map(typedValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typedValue(item)]));
+  }
+  return value;
 }
 
 function buildParameter(type: BptdType, opts: { default?: unknown; required?: boolean; description?: string; sensitive?: boolean } = {}): ParameterDeclaration {

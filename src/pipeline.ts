@@ -18,12 +18,14 @@ import {
 } from "./code";
 import type {
   Helpers,
+  Row,
   RowMapper,
   RowPredicate,
   SensorFunction,
   SinkFunction,
   SourceFunction,
   TaskFunction,
+  TaskParams,
   ValidateFunction,
 } from "./code";
 import type { Capability, CollectMode, Config, Edge, IRNode, PipelineIR } from "./ir";
@@ -32,10 +34,15 @@ import type { Dependency, DependencyRule, PipelineReference } from "./dependenci
 import { NODE_TYPES, NODE_TYPE_CAPABILITIES, irDigest, renderIR } from "./ir";
 import { PaginationStrategy } from "./pagination";
 import type { Connection } from "./resources";
-import { joinDatasetSchema, projectDatasetSchema } from "./schema";
-import type { BptdType, DatasetSchema, ParameterDeclaration, TaskInterface } from "./schema";
+import { joinDatasetSchema, projectDatasetSchema, typedValue } from "./schema";
+import type { BptdType, DatasetSchema, ParameterDeclaration, TaskInterface, TaskPort } from "./schema";
 import { buildTaskInterface } from "./schema";
 import type { Expression } from "./expression";
+import { BUNDLE_FORMAT } from "./bundle";
+import type { TaskBundle } from "./bundle";
+import { NodeRef } from "./noderef";
+import { INPUT, OutputRef, RESULT, taskBundle, taskInterface } from "./tasknode";
+import type { InputOf, NamedResult, OutputRefs, TaskOutputs, TaskRows } from "./tasknode";
 
 /** The engine's generic per-node retry and timeout knobs. `retryDelay`
  * is in milliseconds and `timeout` in seconds, as the editor labels them. */
@@ -227,6 +234,20 @@ export type TaskOptions = {
    * each run's `rows` holds that one row. See `NodeMap`. */
   map?: NodeMap;
 };
+
+/** The options of a task that is a `task` node: a bundle that runs in a Node.js
+ * process of its own, with an interface that the server checks on both sides. */
+export type TaskNodeOptions<O extends TaskOutputs | undefined = TaskOutputs | undefined> = TaskOptions & {
+  /** The names of the outputs, for a task with several. It returns an object
+   * with a value for each: rows, or what `output` says for the name. */
+  outputs?: O;
+  /** The schema of the rows of each input, for a task with named inputs. */
+  inputs?: Record<string, BptdType>;
+  /** `"task"` makes a task with one input and one output a `task` node too.
+   * One with named inputs or outputs always is. */
+  node?: "code" | "task";
+};
+
 export type MapOptions = { columns?: string[]; nodeKey?: string; helpers?: Helpers };
 
 /** ADR-050: run a node once per item of an upstream collection, instead
@@ -319,26 +340,7 @@ function mapBlock(spec: NodeMap): { block: Config; refs: NodeRef[] } {
   return { block, refs };
 }
 
-export class NodeRef {
-  constructor(
-    readonly nodeId: string,
-    readonly pipeline: Pipeline,
-    readonly kind: string = "node",
-  ) {}
-  /** Draw an edge to `target` and return it, enabling a.then(b).then(c). */
-  then<T extends NodeRef>(target: T): T {
-    this.pipeline.edge(this, target);
-    return target;
-  }
-  connect<T extends NodeRef>(target: T): T {
-    return this.then(target);
-  }
-  fanOut(...targets: NodeRef[]): NodeRef[] {
-    for (const target of targets) this.pipeline.edge(this, target);
-    return targets;
-  }
-}
-
+export { NodeRef };
 export class DatasetRef extends NodeRef {}
 export class ScalarRef extends NodeRef {}
 export class ArtifactRef extends NodeRef {}
@@ -468,6 +470,8 @@ export class Pipeline {
   readonly hooks?: Record<string, Hook>;
   readonly nodes: IRNode[] = [];
   readonly edges: Edge[] = [];
+  /** What `deploy()` uploads before the pipeline: the bundles of its tasks. */
+  readonly bundles: TaskBundle[] = [];
   /** ADR-032 rollout step 3: pipeline-level parameter declarations from
    * task()'s `parameters` option, keyed by name. Distinct from any
    * node's own interface -- this is what toJSON() serializes as the
@@ -552,7 +556,8 @@ export class Pipeline {
    * same name. A same-name/different-declaration collision across two
    * tasks is almost certainly two unrelated concepts sharing a name by
    * accident -- raise rather than silently keep whichever came first. */
-  private mergeParameter(name: string, declaration: ParameterDeclaration): void {
+  private mergeParameter(name: string, declared: ParameterDeclaration): void {
+    const declaration = declared.default === undefined ? declared : { ...declared, default: typedValue(declared.default) };
     const existing = this.parameters[name];
     if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(declaration)) {
       throw new PipelineError(
@@ -621,7 +626,7 @@ export class Pipeline {
     return ref;
   }
 
-  edge(from: NodeRef, to: NodeRef, condition?: boolean): void {
+  edge(from: NodeRef, to: NodeRef, condition?: boolean, toPort = ""): void {
     this.assertOwn(from);
     this.assertOwn(to);
     // An edge must stay within one scope: both endpoints in the same group,
@@ -636,12 +641,47 @@ export class Pipeline {
           "outside only through the group itself; wire the group's input (its map over) and consume the group's output downstream.",
       );
     }
-    const existing = this.edges.find((e) => e.from === from.nodeId && e.to === to.nodeId);
+    const existing = this.edges.find(
+      (e) => e.from === from.nodeId && e.to === to.nodeId && (e.from_port ?? "") === from.port && (e.to_port ?? "") === toPort,
+    );
     if (existing) {
       if (existing.condition !== condition) throw new PipelineError("Edge cannot belong to multiple branches");
       return;
     }
-    this.edges.push({ from: from.nodeId, to: to.nodeId, ...(condition === undefined ? {} : { condition }) });
+    this.checkPorts(from, to, toPort);
+    this.edges.push({
+      from: from.nodeId,
+      to: to.nodeId,
+      ...(condition === undefined ? {} : { condition }),
+      ...(from.port ? { from_port: from.port } : {}),
+      ...(toPort ? { to_port: toPort } : {}),
+    });
+  }
+
+  /** Refuse an edge that leaves open which output or input it is of. */
+  private checkPorts(from: NodeRef, to: NodeRef, toPort: string): void {
+    const ports = (id: string, side: "inputs" | "outputs") => {
+      const node = this.nodes.find((n) => n.id === id)!;
+      return node.type === "task" ? Object.keys(node.interface?.[side] ?? {}) : undefined;
+    };
+    const outputs = ports(from.nodeId, "outputs");
+    if (outputs && !outputs.includes(from.port || RESULT)) {
+      throw new PipelineError(`Node ${from.nodeId} has the outputs ${outputs.join(", ")}. Say which one goes to ${to.nodeId}`);
+    }
+    const inputs = ports(to.nodeId, "inputs");
+    if (!inputs) return;
+    const port = toPort || INPUT;
+    if (!inputs.includes(port)) {
+      throw new PipelineError(
+        `Node ${to.nodeId} has ${inputs.length ? `the inputs ${inputs.join(", ")}` : "no input"}. Give them to task(), such as { ${inputs[0] ?? "orders"}: ${from.nodeId} }`,
+      );
+    }
+    const mapped = this.nodes.find((n) => n.id === to.nodeId)!.config.map !== undefined;
+    if (!mapped && this.edges.some((e) => e.to === to.nodeId && (e.to_port || INPUT) === port)) {
+      throw new PipelineError(
+        `Two nodes go into the input ${port} of ${to.nodeId}, which takes one. Use union() to make one of them, or a task with an input for each`,
+      );
+    }
   }
 
   branch(from: ConditionRef, to: NodeRef, condition: boolean): void {
@@ -1275,50 +1315,146 @@ export class Pipeline {
     }), input ? [input] : [], { nodeKey: options.nodeKey });
   }
 
-  /** Serialize a self-contained function for the TypeScript code-node
-   * runtime. Closure/import packaging is intentionally not supported in v1. */
-  task(fn: TaskFunction, input?: NodeRef, options?: TaskOptions): DatasetRef;
-  task(name: string, input: NodeRef | undefined, fn: TaskFunction, options?: TaskOptions): DatasetRef;
+  /** Run a self-contained function over the rows of `input`.
+   *
+   * With an object of steps as the input, the function gets an object with the
+   * rows of each. With `outputs` it returns an object with a value for each,
+   * and so does this method, with a step to connect for each:
+   *
+   * ```ts
+   * const { orders, refunds } = p.task("Split", payments, split, { outputs: ["orders", "refunds"] });
+   * p.task("Report", { paid: orders, returned: refunds }, ({ paid, returned }) => [
+   *   { paid: paid.length, returned: returned.length },
+   * ]);
+   * ```
+   *
+   * Such a task is a `task` node, which needs a server with `task-ports-v1`. */
+  task(fn: TaskFunction, input?: NodeRef, options?: TaskOptions & { node?: "code" }): DatasetRef;
+  task<R extends NodeRef | undefined, const O extends TaskOutputs>(
+    name: string,
+    input: R,
+    fn: (input: InputOf<R>, params: TaskParams) => NamedResult<O> | Promise<NamedResult<O>>,
+    options: TaskNodeOptions<O> & { outputs: O },
+  ): OutputRefs<O>;
+  task<I extends Record<string, NodeRef>, const O extends TaskOutputs>(
+    name: string,
+    inputs: I,
+    fn: (inputs: { [N in keyof I]: InputOf<I[N]> }, params: TaskParams) => NamedResult<O> | Promise<NamedResult<O>>,
+    options: TaskNodeOptions<O> & { outputs: O },
+  ): OutputRefs<O>;
+  task<G>(
+    name: string,
+    input: OutputRef<G>,
+    fn: (input: G, params: TaskParams) => TaskRows | Promise<TaskRows>,
+    options?: TaskNodeOptions<undefined>,
+  ): DatasetRef;
+  task(name: string, input: NodeRef | undefined, fn: TaskFunction, options?: TaskOptions & { node?: "code" }): DatasetRef;
+  task(
+    name: string,
+    input: NodeRef | undefined,
+    fn: (rows: Row[], params: TaskParams) => TaskRows | Promise<TaskRows>,
+    options: TaskNodeOptions<undefined> & { node: "task" },
+  ): DatasetRef;
+  task<I extends Record<string, NodeRef>>(
+    name: string,
+    inputs: I,
+    fn: (inputs: { [N in keyof I]: InputOf<I[N]> }, params: TaskParams) => TaskRows | Promise<TaskRows>,
+    options?: TaskNodeOptions<undefined>,
+  ): DatasetRef;
   task(
     nameOrFn: string | TaskFunction,
-    inputOrFn?: NodeRef | TaskFunction,
-    fnOrOptions?: TaskFunction | TaskOptions,
-    maybeOptions: TaskOptions = {},
-  ): DatasetRef {
-    let name: string;
-    let input: NodeRef | undefined;
-    let fn: TaskFunction;
-    let options: TaskOptions;
-    if (typeof nameOrFn === "function") {
-      fn = nameOrFn;
-      input = inputOrFn as NodeRef | undefined;
-      options = (fnOrOptions as TaskOptions) ?? {};
-      name = deriveNodeName(fn);
-    } else {
-      name = nameOrFn;
-      input = inputOrFn as NodeRef | undefined;
-      fn = fnOrOptions as TaskFunction;
-      options = maybeOptions;
-    }
-    if (options.parameters) {
-      for (const [paramName, declaration] of Object.entries(options.parameters)) {
-        this.mergeParameter(paramName, declaration);
-      }
-    }
-    return this.register("code", name, buildConfig({
-      language: "typescript",
-      script: taskScript(fn, options.helpers),
+    inputOrFn?: NodeRef | Record<string, NodeRef>,
+    fnOrOptions?: Function | TaskNodeOptions,
+    maybeOptions: TaskNodeOptions = {},
+  ): DatasetRef | Record<string, NodeRef> {
+    const derived = typeof nameOrFn === "function";
+    const fn = (derived ? nameOrFn : fnOrOptions) as TaskFunction;
+    const options = derived ? ((fnOrOptions as TaskNodeOptions) ?? {}) : maybeOptions;
+    const name = derived ? deriveNodeName(fn) : nameOrFn;
+    const common = buildConfig({
       max_retries: options.retries,
       retry_backoff: options.retries === undefined ? undefined : options.retryBackoff || "exponential",
       timeout: options.timeout,
       max_memory_mb: options.maxMemoryMb,
       max_cpu_seconds: options.maxCpuSeconds,
-    }), input ? [input] : [], {
+    });
+    const plain = inputOrFn === undefined || (inputOrFn instanceof NodeRef && !(inputOrFn instanceof OutputRef));
+    if (!plain || options.outputs || options.node === "task") {
+      return this.taskNode(name, inputOrFn, fn, common, options);
+    }
+    if (options.inputs) throw new PipelineError(`Task ${JSON.stringify(name)}: inputs is for a task with named inputs; use input`);
+    for (const [paramName, declaration] of Object.entries(options.parameters ?? {})) this.mergeParameter(paramName, declaration);
+    // Another task may declare a parameter that this one reads.
+    const params = fn.length > 1 || Object.keys(options.parameters ?? {}).length > 0;
+    return this.register("code", name, { language: "typescript", script: taskScript(fn, options.helpers, params), ...common }, inputOrFn ? [inputOrFn as NodeRef] : [], {
       nodeKey: options.nodeKey,
       kind: "dataset",
       taskInterface: buildTaskInterface(options.input, options.output),
       map: options.map,
     });
+  }
+
+  /** Register a task as a `task` node (see ./tasknode). */
+  private taskNode(
+    name: string,
+    given: NodeRef | Record<string, NodeRef> | undefined,
+    fn: Function,
+    config: Config,
+    options: TaskNodeOptions,
+  ): DatasetRef | Record<string, NodeRef> {
+    const quoted = JSON.stringify(name);
+    const named = given !== undefined && !(given instanceof NodeRef);
+    const mapped = options.map && given === options.map.over; // the item comes in through its own edge
+    const inputs = named ? given : given && !mapped ? { [INPUT]: given } : {};
+    for (const [port, ref] of Object.entries(inputs)) {
+      if (!(ref instanceof NodeRef)) throw new PipelineError(`Task ${quoted}: the input ${port} must be a step of the pipeline`);
+      this.assertOwn(ref);
+    }
+    if (options.map && Object.keys(inputs).length) throw new PipelineError(`Task ${quoted} is mapped, so it has one input: the item`);
+    if (options.outputs && (options.map || this.groupStack.length)) {
+      throw new PipelineError(
+        `Task ${quoted} is ${options.map ? "mapped" : "inside a group"} and names its outputs. A step that runs once for each item has ` +
+          "one result: name the outputs in a task after it",
+      );
+    }
+    if (options.output && options.outputs) throw new PipelineError(`Task ${quoted}: output and outputs exclude each other`);
+    // An item comes in without an input: no edge says so inside a group.
+    const ports = Object.keys(inputs).length || !(options.map || this.groupStack.length) ? Object.keys(inputs) : [INPUT];
+    const schemas = named ? options.inputs : options.input && { [INPUT]: options.input };
+    if (named ? options.input : options.inputs) {
+      throw new PipelineError(`Task ${quoted}: use ${named ? "inputs, with a schema for each name" : "input, for a task with one input"}`);
+    }
+    for (const port of Object.keys(schemas ?? {})) {
+      if (!ports.includes(port)) throw new PipelineError(`Task ${quoted} has no input ${JSON.stringify(port)}`);
+    }
+    const declared = taskInterface(
+      name,
+      Object.fromEntries(
+        ports.map((port) => [port, this.valueOf(inputs[port]) ?? { kind: "dataset", row: schemas?.[port] ?? { kind: "unknown" } }]),
+      ),
+      { named: options.outputs, row: options.output },
+    );
+    const bundle = taskBundle(name, fn, declared, named, options.helpers);
+    for (const [paramName, declaration] of Object.entries(options.parameters ?? {})) this.mergeParameter(paramName, declaration);
+    const ref = this.register("task", name, { task_bundle: { digest: bundle.digest, format: BUNDLE_FORMAT }, ...config }, [], {
+      nodeKey: options.nodeKey,
+      kind: "dataset",
+      taskInterface: declared,
+      map: options.map,
+    });
+    for (const [port, from] of Object.entries(inputs)) this.edge(from, ref, undefined, port === INPUT ? "" : port);
+    if (!this.bundles.some(({ digest }) => digest === bundle.digest)) this.bundles.push(bundle);
+    if (!options.outputs) return ref as DatasetRef;
+    return Object.fromEntries(
+      Object.entries(declared.outputs).map(([port, { value }]) => [port, new OutputRef(ref.nodeId, this, value.kind, port)]),
+    );
+  }
+
+  /** What `ref` stands for, if that is one value or a file of a task. */
+  private valueOf(ref: NodeRef | undefined): TaskPort["value"] | undefined {
+    if (!(ref instanceof OutputRef)) return undefined;
+    const value = this.nodes.find((n) => n.id === ref.nodeId)?.interface?.outputs[ref.port]?.value;
+    return value?.kind === "dataset" ? undefined : structuredClone(value);
   }
 
   source(name: string, fn: SourceFunction, options: { retries?: number; timeout?: number; nodeKey?: string; helpers?: Helpers } = {}): DatasetRef {

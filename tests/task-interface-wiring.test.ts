@@ -73,4 +73,20 @@ describe("task() interface/parameter wiring", () => {
       }),
     ).toThrow(PipelineError);
   });
+
+  test("a default that JSON has no form for is written as its type", () => {
+    const p = new Pipeline("defaults");
+    const parameters = {
+      day: { type: schema.timestamp(), default: new Date("2026-01-02T00:00:00Z") },
+      big: { type: schema.int64(), default: 9007199254740993n },
+      limit: parameter.number({ default: 0 }),
+    };
+    p.task("a", undefined, (rows) => ({ columns: [], rows }), { parameters });
+    p.task("b", undefined, (rows) => rows, { parameters, node: "task" }); // the same declaration is no conflict
+    expect(p.toJSON().parameters).toEqual({
+      day: { type: schema.timestamp(), default: { $bptd: "timestamp", value: "2026-01-02T00:00:00.000Z" } },
+      big: { type: schema.int64(), default: { $bptd: "int64", value: "9007199254740993" } },
+      limit: { type: schema.float64(), required: false, default: 0 },
+    });
+  });
 });

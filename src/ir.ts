@@ -22,11 +22,8 @@ export type Capability =
   | "dynamic-expansion"
   | "collection-output";
 
-// from_port/to_port name the specific ADR-032 output and input ports an
-// edge connects. Optional and additive: absent means the node's default
-// port, which is every edge this SDK builds today. They exist on the
-// type so a hand-assembled or round-tripped IR carrying them is gated by
-// requiredExecutionFeatures rather than silently stripped.
+// from_port/to_port name the output and the input of a task that an edge
+// connects (ADR-032). Absent means the one output or input of the node.
 export type Edge = {
   from: string;
   to: string;
@@ -42,10 +39,8 @@ export type IRNode = {
   config: Config;
   capabilities: Capability[];
   position?: { x: number; y: number };
-  /** ADR-032 rollout step 3: this node's portable task interface, built
-   * by schema.ts's buildTaskInterface() from task()'s explicit
-   * input/output schemas. Absent unless declared -- an untyped task
-   * carries no interface key at all, matching the Python SDK. */
+  /** This node's portable task interface (ADR-032). A `task` node always has
+   * one; a code node only when task() was given an input or output schema. */
   interface?: TaskInterface;
   /** ADR-050 phase 2 (IR 2.3): a `group` node's inner subgraph. Present
    * only on a group node; the group runs this subgraph once per mapped
@@ -325,12 +320,9 @@ export function requiredExecutionFeatures(ir: PipelineIR): string[] {
   const scan = (nodes: IRNode[] | undefined, edges: Edge[] | undefined): void => {
     for (const edge of edges || []) {
       if (edge.condition !== undefined) features.add("conditional-routing");
-      // ADR-032 named ports. No released server advertises task-ports-v1
-      // yet, so this gate refuses every port-carrying deploy --
-      // deliberately. The alternative is worse: a server that doesn't
-      // understand from_port/to_port drops them and silently routes the
-      // edge as if it were unported, which is a wrong pipeline rather than
-      // a refused one.
+      // ADR-032 named ports. A server that does not know them drops
+      // from_port/to_port and routes the edge as if it had none: a wrong
+      // pipeline rather than a refused one.
       if (edge.from_port || edge.to_port) features.add("task-ports-v1");
     }
     for (const node of nodes || []) {
