@@ -79,6 +79,13 @@ describe("call", () => {
     expect(requiredExecutionFeatures(p.toJSON())).toContain("call");
   });
 
+  test("can be tried again", () => {
+    const p = new Pipeline("p");
+    p.call("Orders", "load-orders", { retries: 2, retryBackoff: "fixed", retryDelay: 5000 });
+    expect(p.toJSON().nodes[0]?.config).toEqual({ pipeline_id: "load-orders", max_retries: 2, retry_backoff: "fixed", retry_delay: 5000 });
+    expect(validatePipeline(p).errors).toEqual([]);
+  });
+
   test("needs a pipeline", () => {
     const empty = new Pipeline("p");
     empty.call("Nothing", "");

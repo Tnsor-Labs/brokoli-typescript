@@ -1227,15 +1227,20 @@ export class Pipeline {
    * with `child_run_id`, `pipeline_id` and `status`, and not the data of the
    * run.
    *
+   * `retries` runs the pipeline again when its run fails, each time as a new
+   * run with 24 hours of its own. The retries of a call need server 0.37: an
+   * older one looks at the failed run again.
+   *
    * `after` names the nodes that must have succeeded first. Nothing of theirs is
    * passed on. It needs server 0.32, and so do several calls without any edge.
    */
-  call(name: string, pipeline: string | Pipeline, options: { params?: Record<string, unknown>; after?: NodeRef | NodeRef[]; nodeKey?: string } = {}): DatasetRef {
+  call(name: string, pipeline: string | Pipeline, options: Omit<RetryOptions, "timeout"> & { params?: Record<string, unknown>; after?: NodeRef | NodeRef[]; nodeKey?: string } = {}): DatasetRef {
     // As text: a server before 0.32 writes a large number as 2.0261014e+07.
     const params = textParams(options.params);
     return this.register("call", name, buildConfig({
       pipeline_id: typeof pipeline === "string" ? pipeline : pipeline.pipelineId,
       params: Object.keys(params).length ? params : undefined,
+      ...retryConfig(options),
     }), [options.after ?? []].flat(), { nodeKey: options.nodeKey, kind: "dataset" });
   }
 

@@ -404,7 +404,8 @@ const orders = pipeline.call("Load orders", "load-orders", { params: { day: "${r
 ```
 
 `call` starts the other pipeline and continues when its run has succeeded. It
-returns one row about that run, and not its data.
+returns one row about that run, and not its data. With `retries: 2` the pipeline
+runs again when its run fails, at most twice, which needs server 0.37.
 
 ### Depending on another pipeline
 
