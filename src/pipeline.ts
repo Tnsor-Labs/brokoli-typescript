@@ -151,6 +151,19 @@ function cleanName(name: string): string {
   return kept || "node";
 }
 
+/** What Python's `str.title()` gives: a letter is a capital unless the one
+ * before it has upper and lower case, so `load2db` is `Load2Db`. */
+function titleCase(words: string): string {
+  let previousHasCase = false;
+  return Array.from(words, (letter) => {
+    const inWord = previousHasCase;
+    previousHasCase = /\p{Cased}/u.test(letter);
+    if (inWord) return letter.toLowerCase();
+    // Georgian has capitals only for text written in capitals.
+    return /\p{Script=Georgian}/u.test(letter) ? letter : letter.toUpperCase();
+  }).join("");
+}
+
 /** Derive a display name from a function's own declared name, mirroring
  * the Python SDK's `func.__name__.replace("_", " ").title()` for the
  * fn.name-only overloads of task()/map() (ADR-034 item 4). Only function
@@ -166,12 +179,12 @@ function deriveNodeName(fn: Function): string {
         "pass an explicit name for arrow functions, anonymous functions, or minified builds.",
     );
   }
-  const words = fn.name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .split(/[\s_]+/)
-    .filter(Boolean);
-  return words.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+  return titleCase(
+    fn.name
+      .replace(/([\p{Lowercase}\p{Nd}])(?=\p{Uppercase})/gu, "$1 ")
+      .replace(/(\p{Uppercase})(?=\p{Uppercase}\p{Lowercase})/gu, "$1 ")
+      .replaceAll("_", " "),
+  );
 }
 
 // Mirrors the Python SDK's _generate_pipeline_id: lowercase, spaces to
